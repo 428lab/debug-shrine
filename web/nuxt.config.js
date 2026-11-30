@@ -62,7 +62,7 @@ export default {
   // Global CSS (https://go.nuxtjs.dev/config-css)
   css: [
     '~/assets/css/bootstrap.min.css',
-    // 和文 Web フォント(自前配信。font.css の --font-family-sans-serif 先頭)
+    // 和文 Web フォントの指定(配信は head.link の Google Fonts)
     '~/assets/css/font.css',
     '~/assets/css/color.css',
     '~/assets/css/common.css',
@@ -150,6 +150,9 @@ export default {
 
   // Build Configuration (https://go.nuxtjs.dev/config-build)
   build: {
+    // three.js(おみくじのサイバー弾き盤)は新しい書き方(?. など)を使っていて、
+    // Nuxt 2 の webpack 4 では読めないので babel を通す
+    transpile: ['three'],
   },
 
   markdownit: {
