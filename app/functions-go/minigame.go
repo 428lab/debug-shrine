@@ -20,7 +20,11 @@ const (
 	mgGameOstrich = "ostrich" // 韋駝天
 	mgGameTypo    = "typo"    // 誤字祓い
 	mgGameRhythm  = "rhythm"  // 神楽ビート
+	mgGamePinball = "pinball" // サイバー弾き盤
 )
+
+// mgGames はゲームの一覧(実績「全部遊んだ」の数え方にも使う)。
+var mgGames = []string{mgGameOstrich, mgGameTypo, mgGameRhythm, mgGamePinball}
 
 // 神楽ビートの曲と難易度(web/components/rhythmSongs.js・rhythmChart.js と同じ id)
 var mgRhythmSongs = []string{"kagura", "shippu", "matsuri", "ten"}
@@ -65,7 +69,7 @@ func mgPeriodKeys(now time.Time) map[string]string {
 
 // mgBoards はランキングの一覧(韋駝天・誤字祓い・神楽ビートの曲 × 難易度)。
 func mgBoards() []string {
-	boards := []string{mgGameOstrich, mgGameTypo}
+	boards := []string{mgGameOstrich, mgGameTypo, mgGamePinball}
 	for _, s := range mgRhythmSongs {
 		for _, l := range mgRhythmLevels {
 			boards = append(boards, mgRhythmBoard(s, l))
@@ -141,6 +145,13 @@ func mgCheck(s mgSubmit) (board string, run map[string]int64, reason string) {
 			return "", nil, "combo exceeds words"
 		}
 		return mgGameTypo, map[string]int64{"typo.score": s.Score, "typo.max_combo": s.MaxCombo}, ""
+	case mgGamePinball:
+		// 1 回で一番大きい点は 3,000 × 倍率 5。バンパー 3 つを続けて弾いても 1 秒に
+		// 40 回ほどなので、1 秒 20,000 点 + 20,000 まで。どの点も 5 の倍数
+		if float64(s.Score) > sec*20000+20000 || s.Score%5 != 0 {
+			return "", nil, "score too high for duration"
+		}
+		return mgGamePinball, map[string]int64{"pinball.score": s.Score}, ""
 	case mgGameRhythm:
 		if !mgContains(mgRhythmSongs, s.Song) || !mgContains(mgRhythmLevels, s.Level) {
 			return "", nil, "unknown song or level"
@@ -246,7 +257,7 @@ func mgFacts(st *mgState, run map[string]int64) map[string]int64 {
 		f[k] = v
 	}
 	games := int64(0)
-	for _, g := range []string{mgGameOstrich, mgGameTypo, mgGameRhythm} {
+	for _, g := range mgGames {
 		f[g+".plays"] = st.Plays[g]
 		if st.Plays[g] > 0 {
 			games++
@@ -298,8 +309,14 @@ var mgAchievementDefs = []mgAchievementDef{
 	{"rhythm_hardfc", mgGameRhythm, "修行明け", "fa-fist-raised", "修行でフルコンボ", "rhythm.hard_full_combo", 1, false},
 	{"rhythm_hardfc_all", mgGameRhythm, "神楽の化身", "fa-dragon", "修行で全曲フルコンボ", "rhythm.hard_fc_songs", int64(len(mgRhythmSongs)), false},
 	{"rhythm_950k", mgGameRhythm, "神懸かり", "fa-bolt", "神楽ビートで 950,000 点", "rhythm.score", 950000, false},
+	// サイバー弾き盤
+	{"pinball_first", mgGamePinball, "はじめての発射", "fa-circle", "サイバー弾き盤をはじめて遊んだ", "pinball.plays", 1, false},
+	{"pinball_30k", mgGamePinball, "弾き手", "fa-bullseye", "サイバー弾き盤で 30,000 点", "pinball.score", 30000, true},
+	{"pinball_100k", mgGamePinball, "電脳の玉使い", "fa-microchip", "サイバー弾き盤で 100,000 点", "pinball.score", 100000, true},
+	{"pinball_300k", mgGamePinball, "弾き盤の主", "fa-star", "サイバー弾き盤で 300,000 点", "pinball.score", 300000, true},
 	// 共通
-	{"all_three", "all", "三社参り", "fa-torii-gate", "3 つのミニゲームを全部遊んだ", "all.games", 3, false},
+	{"all_three", "all", "三社参り", "fa-torii-gate", "3 つのミニゲームを遊んだ", "all.games", 3, false},
+	{"all_four", "all", "四社参り", "fa-vihara", "4 つのミニゲームを全部遊んだ", "all.games", int64(len(mgGames)), false},
 	{"all_plays100", "all", "遊び人", "fa-gamepad", "ミニゲームを合計 100 回遊んだ", "all.plays", 100, false},
 	{"all_days7", "all", "常連", "fa-calendar-check", "ミニゲームを 7 日遊んだ", "all.days", 7, false},
 }
