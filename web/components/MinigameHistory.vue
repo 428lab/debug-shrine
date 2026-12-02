@@ -43,7 +43,7 @@
 <script>
 // データ源は minigameGo?history=1&user={screen_name}(週間ランキングに残っている各週のベストと、
 // その週の順位・人数)。グラフは SVG で描く。
-const GAMES = { ostrich: "韋駝天", typo: "誤字祓い" };
+const GAMES = { ostrich: "韋駝天", typo: "誤字祓い", pinball: "サイバー弾き盤" };
 // rhythmSongs.js・rhythmChart.js の LEVELS と同じ名前(曲の合成コードまで読み込まないよう、名前だけ持つ)
 const SONGS = { kagura: "御神楽", shippu: "疾風迅雷", matsuri: "祭ノ宵", ten: "天ノ調" };
 const LEVELS = { easy: "参拝", normal: "祈願", hard: "修行" };

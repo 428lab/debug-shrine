@@ -17,6 +17,10 @@
 // 座標: 盤面は x 0〜480(右がレーン)、y 0〜880(下が手前)。h は盤面からの高さ。
 // 時間は秒、速さは px/秒。物理は 1/480 秒ずつ(速い玉が壁をすり抜けないように)。
 //
+// ミニゲーム(/games/pinball)では newGame({ mode: "game" }) で使う。結界は無く、真ん中の穴に
+// 落ちたら玉を 1 つ失う(lost)。nextBall で次の玉をレーンに置き、玉が尽きたら over。
+// 点数は出来事ごと(GAME_POINTS)× 倍率(B・U・G のレーンを全部点けるたびに +1、玉ごとに戻る)。
+//
 // 物理は自前(玉 1 つと、動かない壁・円・回るフリッパーだけ)。matter-js のように
 // 物体同士を全部解かなくてよく、フリッパーの面の速さを玉に正しく伝えられる。
 
@@ -34,6 +38,23 @@ const RESULT_WAIT_MAX = 25; // 発射から結果が届かないまま、ここ�
 
 // レア度(ポートの並び。左から)
 const TIERS = ["超吉", "大吉", "中吉", "小吉", "末吉", "凶", "大凶"];
+
+// ミニゲームの決まり
+const GAME_BALLS = 3;
+const GAME_MULT_MAX = 5;
+const GAME_POINTS = {
+  bumper: 100,
+  sling: 30,
+  drop: 250,
+  dropAll: 2000,
+  lane: 300,
+  laneAll: 3000,
+  spinner: 25,
+  laser: 100,
+  magnet: 500,
+  portalIn: 1000,
+  rampIn: 1500,
+};
 
 // ---- 盤面の形 ----
 const ARC = { cx: 245, cy: 260, r: 225, segs: 28 };
@@ -239,9 +260,17 @@ function buildShapes() {
 // ---- ゲーム ----
 function newGame(opts) {
   const rnd = (opts && opts.rnd) || Math.random;
+  const mode = (opts && opts.mode) === "game" ? "game" : "omikuji";
   const shapes = buildShapes();
+  if (mode === "game") shapes.find((x) => x.kind === "barrier").active = false;
   return {
     rnd,
+    mode,
+    // ミニゲーム: 点数・倍率・残りの玉(今の玉を含む)・遊んだ時間の合計
+    score: 0,
+    mult: 1,
+    balls: GAME_BALLS,
+    playT: 0,
     t: 0, // 発射からの時間
     phase: "ready",
     ball: { x: LANE.x, y: LANE.ballY, vx: 0, vy: 0, h: 0, mode: "plunger" },
@@ -268,7 +297,43 @@ function newGame(opts) {
 }
 
 function emit(g, type, data) {
-  g.events.push(Object.assign({ type, t: g.t }, data || {}));
+  const e = Object.assign({ type, t: g.t }, data || {});
+  if (g.mode === "game" && GAME_POINTS[type]) {
+    e.points = GAME_POINTS[type] * g.mult;
+    g.score += e.points;
+    if (type === "laneAll" && g.mult < GAME_MULT_MAX) {
+      g.mult++;
+      e.mult = g.mult;
+    }
+  }
+  g.events.push(e);
+}
+
+// ミニゲーム: 玉を失った後に呼ぶ。玉が残っていればレーンに置き(ready)、尽きたら over
+function nextBall(g) {
+  if (g.phase !== "lost") return;
+  if (g.balls <= 0) {
+    g.phase = "over";
+    emit(g, "over", { score: g.score });
+    return;
+  }
+  g.phase = "ready";
+  g.ball = { x: LANE.x, y: LANE.ballY, vx: 0, vy: 0, h: 0, mode: "plunger" };
+  g.shapes.find((x) => x.kind === "gate").active = false;
+  g.mult = 1;
+  g.lanes = LANES.map(() => false);
+  g.slowFor = 0;
+  g.hold = null;
+  g.rail = null;
+  // launch で時間が 0 に戻るので、前の玉の時刻で持っている待ち時間は消す
+  g.hitAt = {};
+  g.drops = g.drops.map(() => true);
+  g.dropsResetAt = null;
+  g.magnetCoolUntil = 0;
+  g.portalCoolUntil = 0;
+  g.rampCoolUntil = 0;
+  g.combo = 0;
+  emit(g, "nextBall", { balls: g.balls });
 }
 
 // 結果(レア度)が届いた
@@ -574,6 +639,7 @@ function stepFlippers(g, input) {
 function substep(g, input) {
   const b = g.ball;
   g.t += SUB;
+  if (g.mode === "game" && g.phase === "play") g.playT += SUB;
   stepFlippers(g, input);
   if (b.mode === "rail") {
     const r = g.rail;
@@ -633,6 +699,16 @@ function substep(g, input) {
   // レーンを出たら蓋を閉じる
   const gate = g.shapes.find((s) => s.kind === "gate");
   if (!gate.active && b.x < LANE.wall - 4 && b.y < LANE.top - 20) gate.active = true;
+  // ミニゲーム: 穴に落ちたら玉を 1 つ失う
+  if (g.mode === "game" && g.phase === "play" && b.y > 852 && b.x > DRAIN.x0 && b.x < DRAIN.x1) {
+    b.mode = "gone";
+    b.vx = 0;
+    b.vy = 0;
+    g.balls--;
+    g.phase = "lost";
+    emit(g, "lost", { balls: g.balls, x: b.x, y: b.y });
+    return;
+  }
   // 穴に落ちた(結界が開いている時だけ)
   if (g.phase === "finale" && b.y > 852 && b.x > DRAIN.x0 && b.x < DRAIN.x1) {
     g.phase = "route";
@@ -643,11 +719,11 @@ function substep(g, input) {
 
 // 1 フレーム(dt 秒)。input: { left, right }
 function step(g, dt, input) {
-  if (g.phase === "ready" || g.phase === "done") return;
+  if (g.phase === "ready" || g.phase === "done" || g.phase === "over") return;
   const n = Math.max(1, Math.round(Math.min(dt, 0.05) / SUB));
   for (let i = 0; i < n; i++) {
     substep(g, input);
-    if (g.phase === "port") break;
+    if (g.phase === "port" || g.phase === "lost") break;
   }
   const b = g.ball;
   // ドロップターゲットを立て直す
@@ -657,7 +733,7 @@ function step(g, dt, input) {
     emit(g, "dropReset", {});
   }
   // 結界を開く
-  if (g.phase === "play" && g.target != null && g.t >= PLAY_MIN) {
+  if (g.mode !== "game" && g.phase === "play" && g.target != null && g.t >= PLAY_MIN) {
     g.phase = "finale";
     g.finaleAt = g.t;
     emit(g, "finale", {});
@@ -717,7 +793,11 @@ module.exports = {
   railAt,
   routeRail,
   flipperEnds,
+  GAME_BALLS,
+  GAME_MULT_MAX,
+  GAME_POINTS,
   newGame,
+  nextBall,
   setTarget,
   setPull,
   launch,
