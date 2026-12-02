@@ -2,6 +2,7 @@
 //
 //	GET  ?board={id}&period=all|week|month[&me={github_id}]  ランキング上位(既定 50 件)と自分の順位
 //	GET  ?achievements=1[&me={github_id}]                    実績の一覧と、持っている実績・ベスト
+//	GET  ?history=1&user={screen_name}                      週ごとのベストと順位(直近 12 週。minigame_history.go)
 //	POST {github_id, game, score, ...}(Bearer 必須)          1 回遊んだ結果を送る
 //
 // 保存先:
@@ -54,7 +55,9 @@ func minigameHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		q := r.URL.Query()
-		if q.Get("achievements") != "" {
+		if q.Get("history") != "" {
+			err = runMinigameHistory(ctx, w, client, q.Get("user"), time.Now())
+		} else if q.Get("achievements") != "" {
 			err = runMinigameAchievements(ctx, w, client, q.Get("me"))
 		} else {
 			limit, _ := strconv.Atoi(q.Get("limit"))

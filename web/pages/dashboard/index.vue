@@ -104,6 +104,11 @@
         class="mt-4"
         :screen-name="user.screen_name"
       />
+      <MinigameHistory
+        v-if="user && user.screen_name"
+        class="mt-4"
+        :screen-name="user.screen_name"
+      />
       <GithubStats
         v-if="user && user.screen_name"
         class="mt-4"
