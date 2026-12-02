@@ -569,6 +569,13 @@ function createView(lib, canvas, opts) {
       case "drain":
         routeLit = true;
         break;
+      case "lost":
+        burst(new THREE.Vector3(X(e.x), P.R, Z(e.y)), 0xff5a8a, 40, 320);
+        cam.shake = Math.max(cam.shake, 6);
+        break;
+      case "nextBall":
+        trailReady = false;
+        break;
       case "port": {
         const p = ports[e.i];
         p.win = 1;
@@ -588,7 +595,7 @@ function createView(lib, canvas, opts) {
     const b = g.ball;
     const bp = ballVec(g);
     ball.position.copy(bp);
-    ball.visible = b.mode !== "gone" || g.phase !== "port" || time - (cam.portAt || time) < 0.3;
+    ball.visible = g.mode === "game" ? b.mode !== "gone" : b.mode !== "gone" || g.phase !== "port" || time - (cam.portAt || time) < 0.3;
     ballLight.position.copy(bp).add(tmp.set(0, 46, 0));
     halo.position.copy(bp);
     ball.rotation.x += dt * Math.hypot(b.vx, b.vy) * 0.02;
@@ -613,9 +620,10 @@ function createView(lib, canvas, opts) {
     });
     // 蓋・結界
     gate.visible = g.shapes.find((s) => s.kind === "gate").active;
-    const fin = g.phase !== "play" && g.phase !== "ready";
+    // ミニゲームには結界が無い(暗くもしない)
+    const fin = g.mode !== "game" && g.phase !== "play" && g.phase !== "ready";
     finaleK += ((fin ? 1 : 0) - finaleK) * Math.min(1, dt * 3);
-    barrier.visible = finaleK < 0.98;
+    barrier.visible = g.mode !== "game" && finaleK < 0.98;
     barrierMat.opacity = (0.55 + 0.25 * Math.sin(time * 10)) * (1 - finaleK);
     barrier.scale.y = 1 - finaleK;
 
