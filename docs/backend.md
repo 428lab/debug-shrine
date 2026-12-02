@@ -1117,6 +1117,7 @@ API(`minigameGo`):
 |---|---|
 | `GET ?board=typo&period=week[&me={github_id}][&limit=50]` | 上位(既定 50、最大 100)と `me`(順位・点) |
 | `GET ?achievements=1[&me={github_id}]` | 実績の一覧 `defs` と、持っている実績 `achievements`・歴代ベスト `best` |
+| `GET ?history=1&user={screen_name}` | 週ごとの記録(直近 12 週)。下の「週ごとの記録のグラフ」 |
 | `POST {github_id, game, song?, level?, score, duration_ms(整数), max_combo, fixed?, counts?}` | 送信(Bearer 必須)。`ranks`(期間ごとの順位・ベスト・更新したか)と `unlocked`(新しく取った実績) |
 
 board の id: `ostrich` / `typo` / `rhythm-{曲 id}-{easy|normal|hard}`。
@@ -1131,6 +1132,21 @@ board の id: `ostrich` / `typo` / `rhythm-{曲 id}-{easy|normal|hard}`。
 - `web/pages/games/ranking.vue`(`/games/ranking?game=rhythm&song=ten&level=hard&period=week`):
   ゲーム・曲・難易度・期間のタブ、上位 50 と自分の順位
 - `ProfileStats.vue`: 称号の下に「ミニゲーム」(取った実績だけ。分母は全種数)
+- `MinigameHistory.vue`: マイページ・公開プロフィールの「ミニゲームの記録(週ごと)」。下の「週ごとの記録のグラフ」
+
+#### 週ごとの記録のグラフ(`?history=1`、`minigame_history.go`)
+
+1 回ごとの記録は持っていないので、週間ランキングに残っている各週のベスト
+(`minigame_boards/{board}__w{月曜}/scores/{github_id}`)から作る。新しく保存するものは無く、
+週間ランキングを始めた週からの分が出る。
+
+- 直近 12 週(今週を含む)× 14 ボードを `GetAll` でまとめて読み、記録のある週だけ、順位(自分より
+  高い人の数 + 1。`mgRankOf`)と人数を集計クエリで数える(並列 8)。終わった週の点は変わらないので、
+  過去の週の順位はその週の締めの順位と同じ。退会した人も数に入る(ランキングの `me` と同じ)
+- 返す形: `{boards: [{board, weeks: [{week, score, rank, entrants}](古い順)}], weeks: [12 週の月曜]}`。
+  遊んでいないボードは入らない。知らない人は `boards: []`。CDN `s-maxage=300`
+- フロントはボードを選ぶ欄と、週のベスト・週間順位の 2 本の折れ線(SVG)。ベストを更新した週の点を
+  大きく、1〜3 位の点を金・銀・銅に。何も遊んでいなければ欄ごと出さない
 
 ## おみくじの物理乱数化(kuda)
 
