@@ -121,6 +121,7 @@ const GAMES = [
   { id: "ostrich", name: "韋駝天", path: "/games/ostrich" },
   { id: "rhythm", name: "神楽ビート", path: "/games/rhythm" },
   { id: "typo", name: "誤字祓い", path: "/games/typo" },
+  { id: "pinball", name: "サイバー弾き盤", path: "/games/pinball" },
 ];
 const PERIODS = [
   { key: "week", label: "週間" },
