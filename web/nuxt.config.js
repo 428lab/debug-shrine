@@ -146,8 +146,8 @@ export default {
   // Build Configuration (https://go.nuxtjs.dev/config-build)
   build: {
     // three.js(おみくじのサイバー弾き盤)は新しい書き方(?. など)を使っていて、
-    // Nuxt 2 の webpack 4 では読めないので babel を通す
-    transpile: ['three'],
+    // Nuxt 2 の webpack 4 では読めないので babel を通す(nostr-tools と、それが使う @noble・@scure も同じ)
+    transpile: ['three', 'nostr-tools', '@noble/hashes', '@noble/curves', '@noble/ciphers', '@scure/base'],
   },
 
   markdownit: {

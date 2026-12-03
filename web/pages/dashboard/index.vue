@@ -123,6 +123,7 @@
         :github-id="user.github_id"
         editable
       />
+      <NostrConnect class="mt-4" />
       <SanpaiGrass
         v-if="user && user.screen_name"
         class="mt-4"

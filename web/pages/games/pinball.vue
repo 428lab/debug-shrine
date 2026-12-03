@@ -10,7 +10,7 @@
         <div class="pb-best" :class="{ hot: result.newBest }">
           {{ result.newBest ? "ベスト更新!" : `ベスト ${best.toLocaleString()}` }}
         </div>
-        <MinigameRankLine class="mt-2" :state="mgSend" :ranks="mgRanks" :to="rankTo" />
+        <MinigameRankLine class="mt-2" :state="mgSend" :ranks="mgRanks" :to="rankTo" :share-text="shareText" />
       </template>
       <template v-else>
         <p class="mb-2">
@@ -70,6 +70,10 @@ export default {
   computed: {
     rankTo() {
       return rankingLink("pinball");
+    },
+    shareText() {
+      if (!this.result) return "";
+      return `サイバー弾き盤で ${this.result.score.toLocaleString()} 点!\n#でばっぐ神社\n${(this.$config.baseUrl || "").replace(/\/$/, "")}/games/pinball`;
     },
   },
   mounted() {
