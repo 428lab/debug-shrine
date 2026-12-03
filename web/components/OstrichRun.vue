@@ -35,7 +35,7 @@
         <i class="fas fa-download fa-fw"></i> 画像を保存
       </button>
     </div>
-    <MinigameRankLine v-if="phase === 'ready' || phase === 'over'" :state="mgSend" :ranks="mgRanks" :to="rankTo" />
+    <MinigameRankLine v-if="phase === 'ready' || phase === 'over'" :state="mgSend" :ranks="mgRanks" :to="rankTo" :share-text="shareText" />
     <MinigameToasts :toasts="mgToasts" />
     <p class="os-help">
       タップ / スペースキーでジャンプ。空中でタップすると羽ばたく。<br />
@@ -647,6 +647,9 @@ export default {
       ctx.fillText("タップでもう1回", G.W / 2, 200);
       ctx.textAlign = "left";
     },
+    shareTextOf(r) {
+      return `韋駝天で ${r.score.toLocaleString()} 点!称号「${r.title}」\n#でばっぐ神社\n${(this.siteUrl || "").replace(/\/$/, "")}/games/ostrich`;
+    },
     makeResult(g) {
       const nt = G.nextTitle(g.score);
       let bestLine;
@@ -751,6 +754,10 @@ export default {
     },
   },
   computed: {
+    // Nostr に投稿する文面(結果が出ている時だけ)
+    shareText() {
+      return this.result ? this.shareTextOf(this.result) : "";
+    },
     rankTo() {
       return rankingLink("ostrich");
     },

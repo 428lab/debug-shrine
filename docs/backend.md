@@ -1544,3 +1544,21 @@ GitHub の今の名前に変わるため、締めた後に名前を変えた人�
 計8つにした: 氏子(Lv5) / 見習い神主(10) / 宮守(15) / 本殿の主(25) /
 大神主(35) / 生き神(50) / 神域の主(75) / 露御読把和流の化身(100)。
 既存3つの名前と条件は変えていない。
+
+## Nostr への投稿(フロントだけ。`web/utils/nostrClient.js`)
+
+参拝・おみくじ(シェア欄の文面)とミニゲームの結果(点数・称号・URL)を、本人の鍵で Nostr に kind:1 で投稿する。
+サーバーは関わらない(鍵も連携の情報もサーバーに送らない)。
+
+- 連携: NIP-07(ブラウザ拡張の `window.nostr`)か NIP-46(リモート署名)。NIP-46 は `bunker://…`・NIP-05 を入れるか、
+  `nostrconnect://` を作って署名アプリ(Amber・nsec.app など)で読み取る。nostr-tools の `BunkerSigner` を使う
+- 連携はこの端末のブラウザの localStorage(`debug-shrine:nostr`)にだけ保存し、「連携を外す」まで使える。
+  NIP-46 はこのサイト用に作った鍵(`clientSecret`)と bunker の公開鍵・リレーを保存し、次からはそれで bunker に話す。
+  環境(拡張があるか等)で使えるかが変わるので、端末ごとに連携する
+- 投稿先: その人のリレーリスト(NIP-65 の kind:10002 の `r` タグのうち `read` でないもの。無ければ kind:3 の content)を、
+  よく使われるリレー(`BOOTSTRAP_RELAYS`)から読んで使う(最大 8)。見つからない時だけ `BOOTSTRAP_RELAYS` に送る。
+  1 つでも OK が返れば成功。署名した鍵が連携した鍵と違えば送らない
+- 画面: `NostrConnect.vue`(マイページの「Nostr 連携」)、`NostrPostButton.vue`(`Share.vue` とミニゲームの結果の
+  `MinigameRankLine.vue`)。連携していない時に投稿ボタンを押すと、その場で連携の欄を出し、連携できたらそのまま投稿する
+- nostr-tools・@noble・@scure は新しい書き方なので `nuxt.config.js` の `build.transpile` に入れている。
+  package.json の exports を webpack 4 が読めないので `nostr-tools/lib/esm/…` を直接 import する

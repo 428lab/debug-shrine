@@ -51,11 +51,16 @@
         <i class="fas fa-lg fa-fw" :class="copied ? 'fa-check' : 'fa-copy'"></i>
       </button>
     </div>
+    <!-- Nostr に投稿(連携はこのブラウザにだけ保存。nostrClient.js) -->
+    <NostrPostButton v-if="fullText" class="mt-2" :text="fullText" />
   </div>
 </template>
 
 <script>
+import NostrPostButton from "@/components/NostrPostButton.vue";
+
 export default {
+  components: { NostrPostButton },
   props: {
     title: { type: String, default: "" },
     url: { type: String, default: "" },

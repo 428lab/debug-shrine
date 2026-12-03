@@ -18,6 +18,8 @@
     </div>
     <div v-else-if="state === 'rejected'" class="mg-rank-note">この記録はランキングに載せられませんでした</div>
     <div v-else-if="state === 'error'" class="mg-rank-note">ランキングに記録できませんでした</div>
+    <!-- 結果を Nostr に投稿(連携はブラウザにだけ保存。nostrClient.js) -->
+    <NostrPostButton v-if="shareText" small :text="shareText" class="mg-rank-nostr" />
     <!-- 送っている間は出さない(ページを移ると、記録の前の順位を見ることになる) -->
     <nuxt-link v-if="state !== 'sending'" :to="to" class="btn btn-sm btn-outline-light mg-rank-btn">
       <i class="fas fa-fw fa-crown"></i> ランキング
@@ -26,8 +28,13 @@
 </template>
 
 <script>
+import NostrPostButton from "@/components/NostrPostButton.vue";
+
 export default {
+  components: { NostrPostButton },
   props: {
+    // Nostr に投稿する文面(結果が出ている時だけ渡す)
+    shareText: { type: String, default: "" },
     state: { type: String, default: "idle" },
     ranks: { type: Object, default: null },
     to: { type: [String, Object], required: true },
@@ -57,6 +64,10 @@ export default {
   max-width: 480px;
   color: #e8d6b0;
   font-size: 0.9rem;
+}
+.mg-rank-nostr {
+  text-align: center;
+  max-width: 100%;
 }
 .mg-rank.compact {
   margin-top: 0;

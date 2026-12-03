@@ -84,7 +84,7 @@
             <i class="fas fa-download fa-fw"></i> 画像を保存
           </button>
         </div>
-        <MinigameRankLine :state="mgSend" :ranks="mgRanks" :to="rankTo(songId, level)" />
+        <MinigameRankLine :state="mgSend" :ranks="mgRanks" :to="rankTo(songId, level)" :share-text="shareText" />
       </div>
     </div>
     <MinigameToasts :toasts="mgToasts" />
@@ -157,6 +157,13 @@ export default {
     };
   },
   computed: {
+    // Nostr に投稿する文面(結果が出ている時だけ)
+    shareText() {
+      const r = this.result;
+      if (!r) return "";
+      const badge = r.badge ? ` ${r.badge}` : "";
+      return `神楽ビート「${r.songTitle}」${r.levelLabel}で ${r.score.toLocaleString()} 点(正確さ ${r.accuracy}%)${badge}\n#でばっぐ神社\n${(this.siteUrl || "").replace(/\/$/, "")}/games/rhythm`;
+    },
     songBest() {
       return this.best[this.songId] || {};
     },
