@@ -15,7 +15,7 @@
     </div>
     <div v-else-if="state === 'error'" class="py-2">
       <span class="notice-danger"><i class="fas fa-fw fa-exclamation-triangle"></i> Hugging Faceの実績を読み込めませんでした。</span>
-      <button class="btn btn-sm btn-outline-light mt-2" @click="fetchStats(true)">再読み込み</button>
+      <button class="btn btn-sm btn-ghost mt-2" @click="fetchStats(true)">再読み込み</button>
     </div>
 
     <template v-else-if="data.linked && data.stats">
@@ -58,7 +58,7 @@
       </template>
 
       <div v-if="editable" class="mt-3">
-        <button class="btn btn-sm btn-outline-light" :disabled="saving" @click="link('')">ひも付けを外す</button>
+        <button class="btn btn-sm btn-ghost" :disabled="saving" @click="link('')">ひも付けを外す</button>
       </div>
     </template>
 

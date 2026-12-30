@@ -21,7 +21,7 @@
     <!-- 結果を Nostr に投稿(連携はブラウザにだけ保存。nostrClient.js) -->
     <NostrPostButton v-if="shareText" small :text="shareText" class="mg-rank-nostr" />
     <!-- 送っている間は出さない(ページを移ると、記録の前の順位を見ることになる) -->
-    <nuxt-link v-if="state !== 'sending'" :to="to" class="btn btn-sm btn-outline-light mg-rank-btn">
+    <nuxt-link v-if="state !== 'sending'" :to="to" class="btn btn-sm btn-ghost mg-rank-btn">
       <i class="fas fa-fw fa-crown"></i> ランキング
     </nuxt-link>
   </div>
