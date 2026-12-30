@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- ミニゲーム(サイバー弾き盤)のアイコン: ネオンの盤面、バンパー、フリッパーと光る玉 -->
+  <rect width="128" height="128" rx="20" fill="#0a0820"/>
+  <path d="M22 112 V48 A42 42 0 0 1 106 48 V112" fill="none" stroke="#38e8ff" stroke-width="4"/>
+  <circle cx="48" cy="46" r="10" fill="none" stroke="#ff3df0" stroke-width="4"/>
+  <circle cx="80" cy="46" r="10" fill="none" stroke="#ff3df0" stroke-width="4"/>
+  <circle cx="64" cy="68" r="10" fill="none" stroke="#ff3df0" stroke-width="4"/>
+  <path d="M34 98 L56 106" stroke="#38e8ff" stroke-width="7" stroke-linecap="round"/>
+  <path d="M94 98 L72 106" stroke="#38e8ff" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="74" cy="86" r="6" fill="#fff"/>
+  <circle cx="74" cy="86" r="10" fill="#7fe9ff" opacity="0.3"/>
+</svg>

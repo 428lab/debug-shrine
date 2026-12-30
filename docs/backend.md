@@ -1081,6 +1081,24 @@ sanpai_logs / omikuji_logs を集計して返す(表示: `web/components/Profile
 - 検証: `web/scripts/test-typo-game.js`(言葉の書き方と正しい形、タップの当たり・お手つき、
   漏れで終わる、一斉お祓い、難しさが上がる、上手な bot が 2 分遊べる)
 
+### サイバー弾き盤(`/games/pinball`)
+
+おみくじの演出「サイバー弾き盤」の盤面で遊ぶピンボール。ログイン不要。ハイスコアは端末の
+localStorage(`debug-shrine:pinball:best`)、ログインしていればランキングにも送る。
+
+- ルールは `web/components/omikujiPinball.js` の `newGame({ mode: "game" })`。おみくじと同じ盤面・物理で、
+  違いは:
+  - 結界が無い。真ん中の穴に落ちると玉を 1 つ失う(`lost`)。少し見せてから `nextBall` で次の玉を
+    レーンに置き(`ready`)、3 つ失うと `over`
+  - 点数 = 出来事の点(`GAME_POINTS`: バンパー 100・スリング 30・ドロップ 250・全部倒す 2,000・
+    レーン 300・B/U/G 全部 3,000・スピナー 25・レーザー 100・磁力 500・ワープ 1,000・ランプ 1,500)
+    × 倍率。倍率は B・U・G のレーンを全部点けるたびに +1(最大 ×5)、玉ごとに ×1 に戻る
+  - 遊んだ時間(`playT`)は玉が盤面にある間だけ数える(送信の `duration_ms`)
+- 画面は `OmikujiPinball.vue` に `arcade` を付けて使う(玉の視点の 3D・見取り図・フリッパーの操作は
+  おみくじと同じ)。上に点数・残りの玉・倍率、出来事の文字に「+点」。ページは `web/pages/games/pinball.vue`
+- 検証は `web/scripts/test-pinball-game.js`: 何もしないと玉 3 個で中央 16 秒ほどで終わる、近づいた玉の
+  15% を打ち損ねる bot は中央 2 分半・3.4 万点ほど、点数は出来事の合計で 5 の倍数、サーバーの上限に収まる
+
 ### ランキングと実績(`minigameGo`)
 
 ログインしている人だけ、遊び終わった結果をサーバーに送り、ランキングと実績(アチーブメント)に
@@ -1094,9 +1112,10 @@ sanpai_logs / omikuji_logs を集計して返す(表示: `web/components/Profile
   - 神楽ビート: 曲・難易度が既知、判定の数の合計が譜面どおり(`minigame_rhythm_totals.json`。譜面を変えたら
     `web/scripts/test-minigame-totals.js` が食い違いを教えるので JSON を直す)、判定の数から計算した点数
     (`rhythmChart.js` の `scoreOf`)と送られた点数が一致
+  - サイバー弾き盤: 1 秒 20,000 点 + 20,000 まで(1 回の最大は 3,000 × 5)、点は 5 の倍数
   - 2 秒以内の続けての送信は `too_fast`
 - 送信は本人だけ(ID トークンの UID と `users/{id}.auth_user_uid` の一致。`pinnedReposGo` と同じ)
-- ランキング: 韋駝天・誤字祓い・神楽ビート(4 曲 × 3 難易度)の 14 個 × 歴代・週間・月間。
+- ランキング: 韋駝天・誤字祓い・サイバー弾き盤・神楽ビート(4 曲 × 3 難易度)の 15 個 × 歴代・週間・月間。
   週・月の区切りは期間ランキングと同じ日本時間(週は月曜始まり)。1 人 1 件で、その期間のベストだけ。
   - 保存先 `minigame_boards/{board}__{期間キー}/scores/{github_id}`(`score`・`updated_at`)。名前・アイコンは
     持たず、読む時に `users` から引く(変えた人は新しいもの、退会した人は載らない)。
@@ -1105,7 +1124,7 @@ sanpai_logs / omikuji_logs を集計して返す(表示: `web/components/Profile
   - board ごとにサブコレクションを分けているので、`score` の単一フィールドの並べ替えだけで済み、
     複合インデックスは要らない。順位は「自分より高い点の人の数 + 1」(集計クエリの count)。
     同点は同じ順位、並びは先に出した人が上(境目の同点のため 20 件多く読んでから並べ直して切る)
-- 実績: 22 個(`mgAchievementDefs`)。条件は「値(`Metric`)が `Min` 以上」の形だけ。値はこの回の
+- 実績: 27 個(`mgAchievementDefs`)。条件は「値(`Metric`)が `Min` 以上」の形だけ。値はこの回の
   点数・コンボ・フルコンボと、`users/{id}/minigame/state` の累計(回数・直した語数・遊んだ曲・
   遊んだ日数)。`Live` の実績(この回の点数・コンボ)は、端末がゲーム中にその場で「実績解除!」を
   出し、記録は送信時にサーバーがする。一覧(`defs`)はサーバーから配るので、端末に条件の複製は無い
@@ -1117,9 +1136,10 @@ API(`minigameGo`):
 |---|---|
 | `GET ?board=typo&period=week[&me={github_id}][&limit=50]` | 上位(既定 50、最大 100)と `me`(順位・点) |
 | `GET ?achievements=1[&me={github_id}]` | 実績の一覧 `defs` と、持っている実績 `achievements`・歴代ベスト `best` |
+| `GET ?history=1&user={screen_name}` | 週ごとの記録(直近 12 週)。下の「週ごとの記録のグラフ」 |
 | `POST {github_id, game, song?, level?, score, duration_ms(整数), max_combo, fixed?, counts?}` | 送信(Bearer 必須)。`ranks`(期間ごとの順位・ベスト・更新したか)と `unlocked`(新しく取った実績) |
 
-board の id: `ostrich` / `typo` / `rhythm-{曲 id}-{easy|normal|hard}`。
+board の id: `ostrich` / `typo` / `pinball` / `rhythm-{曲 id}-{easy|normal|hard}`。
 
 フロント:
 
@@ -1131,6 +1151,21 @@ board の id: `ostrich` / `typo` / `rhythm-{曲 id}-{easy|normal|hard}`。
 - `web/pages/games/ranking.vue`(`/games/ranking?game=rhythm&song=ten&level=hard&period=week`):
   ゲーム・曲・難易度・期間のタブ、上位 50 と自分の順位
 - `ProfileStats.vue`: 称号の下に「ミニゲーム」(取った実績だけ。分母は全種数)
+- `MinigameHistory.vue`: マイページ・公開プロフィールの「ミニゲームの記録(週ごと)」。下の「週ごとの記録のグラフ」
+
+#### 週ごとの記録のグラフ(`?history=1`、`minigame_history.go`)
+
+1 回ごとの記録は持っていないので、週間ランキングに残っている各週のベスト
+(`minigame_boards/{board}__w{月曜}/scores/{github_id}`)から作る。新しく保存するものは無く、
+週間ランキングを始めた週からの分が出る。
+
+- 直近 12 週(今週を含む)× 15 ボードを `GetAll` でまとめて読み、記録のある週だけ、順位(自分より
+  高い人の数 + 1。`mgRankOf`)と人数を集計クエリで数える(並列 8)。終わった週の点は変わらないので、
+  過去の週の順位はその週の締めの順位と同じ。退会した人も数に入る(ランキングの `me` と同じ)
+- 返す形: `{boards: [{board, weeks: [{week, score, rank, entrants}](古い順)}], weeks: [12 週の月曜]}`。
+  遊んでいないボードは入らない。知らない人は `boards: []`。CDN `s-maxage=300`
+- フロントはボードを選ぶ欄と、週のベスト・週間順位の 2 本の折れ線(SVG)。ベストを更新した週の点を
+  大きく、1〜3 位の点を金・銀・銅に。何も遊んでいなければ欄ごと出さない
 
 ## おみくじの物理乱数化(kuda)
 
@@ -1509,3 +1544,21 @@ GitHub の今の名前に変わるため、締めた後に名前を変えた人�
 計8つにした: 氏子(Lv5) / 見習い神主(10) / 宮守(15) / 本殿の主(25) /
 大神主(35) / 生き神(50) / 神域の主(75) / 露御読把和流の化身(100)。
 既存3つの名前と条件は変えていない。
+
+## Nostr への投稿(フロントだけ。`web/utils/nostrClient.js`)
+
+参拝・おみくじ(シェア欄の文面)とミニゲームの結果(点数・称号・URL)を、本人の鍵で Nostr に kind:1 で投稿する。
+サーバーは関わらない(鍵も連携の情報もサーバーに送らない)。
+
+- 連携: NIP-07(ブラウザ拡張の `window.nostr`)か NIP-46(リモート署名)。NIP-46 は `bunker://…`・NIP-05 を入れるか、
+  `nostrconnect://` を作って署名アプリ(Amber・nsec.app など)で読み取る。nostr-tools の `BunkerSigner` を使う
+- 連携はこの端末のブラウザの localStorage(`debug-shrine:nostr`)にだけ保存し、「連携を外す」まで使える。
+  NIP-46 はこのサイト用に作った鍵(`clientSecret`)と bunker の公開鍵・リレーを保存し、次からはそれで bunker に話す。
+  環境(拡張があるか等)で使えるかが変わるので、端末ごとに連携する
+- 投稿先: その人のリレーリスト(NIP-65 の kind:10002 の `r` タグのうち `read` でないもの。無ければ kind:3 の content)を、
+  よく使われるリレー(`BOOTSTRAP_RELAYS`)から読んで使う(最大 8)。見つからない時だけ `BOOTSTRAP_RELAYS` に送る。
+  1 つでも OK が返れば成功。署名した鍵が連携した鍵と違えば送らない
+- 画面: `NostrConnect.vue`(マイページの「Nostr 連携」)、`NostrPostButton.vue`(`Share.vue` とミニゲームの結果の
+  `MinigameRankLine.vue`)。連携していない時に投稿ボタンを押すと、その場で連携の欄を出し、連携できたらそのまま投稿する
+- nostr-tools・@noble・@scure は新しい書き方なので `nuxt.config.js` の `build.transpile` に入れている。
+  package.json の exports を webpack 4 が読めないので `nostr-tools/lib/esm/…` を直接 import する

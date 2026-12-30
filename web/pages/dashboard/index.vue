@@ -94,6 +94,11 @@
         class="mt-3"
         :screen-name="user.screen_name"
       />
+      <MinigameHistory
+        v-if="user && user.screen_name"
+        class="mt-4"
+        :screen-name="user.screen_name"
+      />
       <GithubStats
         v-if="user && user.screen_name"
         class="mt-3"
@@ -108,6 +113,7 @@
         :github-id="user.github_id"
         editable
       />
+      <NostrConnect class="mt-4" />
       <SanpaiGrass
         v-if="user && user.screen_name"
         class="mt-3"

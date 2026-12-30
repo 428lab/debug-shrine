@@ -2,7 +2,9 @@
   <!-- サイバー弾き盤。右端の玉を下に引いて放つと、カメラが玉のすぐ後ろについて盤面を
        駆け回り、最後は盤の下のレールを走ってレア度のポートに入る。ルールと物理は
        omikujiPinball.js、3D の見た目は pinballView.js(three.js はこの演出の時だけ読む)。
-       ほかの演出と同じく、放ったら rang、ポートに入って見せ終えたら landed を出す。 -->
+       ほかの演出と同じく、放ったら rang、ポートに入って見せ終えたら landed を出す。
+       arcade を付けるとミニゲーム(/games/pinball): 玉 3 個で点数を競う。点数が変わると score、
+       玉が尽きたら over、「やめる」で quit を出す。 -->
   <div class="omikuji-pinball" @contextmenu.prevent>
     <canvas
       ref="canvas"
@@ -17,15 +19,22 @@
     <canvas v-show="showMini && hasView" ref="mini" class="pb-mini"></canvas>
 
     <div class="pb-hud">
+      <div v-if="arcade && phase !== 'loading'" class="pb-score">
+        <div class="pb-score-num">{{ score.toLocaleString() }}</div>
+        <div class="pb-score-sub">
+          <span v-for="i in ballsMax" :key="i" class="pb-ball" :class="{ used: i > balls }"></span>
+          <span v-if="mult > 1" class="pb-mult">×{{ mult }}</span>
+        </div>
+      </div>
       <div v-if="phase === 'loading'" class="pb-hint">装置を起動しています<span class="dots"></span></div>
       <template v-else-if="phase === 'ritual'">
-        <div class="pb-hint">
+        <div class="pb-hint" :class="{ 'pb-hint-low': arcade }">
           画面を<b>下に引いて</b>、放すと発射
           <small>遊んでいる間は、画面の左右をタップでフリッパー</small>
         </div>
         <div class="pb-power"><div class="pb-power-bar" :style="{ height: pull * 100 + '%' }"></div></div>
       </template>
-      <div v-if="phase === 'play' && !targetTier && sinceRang > 3" class="pb-hint pb-hint-small">結果を受け取っています<span class="dots"></span></div>
+      <div v-if="!arcade && phase === 'play' && !targetTier && sinceRang > 3" class="pb-hint pb-hint-small">結果を受け取っています<span class="dots"></span></div>
 
       <transition-group name="pb-pop" tag="div" class="pb-pops">
         <div v-for="p in pops" :key="p.key" class="pb-pop" :class="p.cls">{{ p.text }}</div>
@@ -41,6 +50,8 @@
         <div class="pb-flip pb-flip-left" :class="{ on: held.left }">◀</div>
         <div class="pb-flip pb-flip-right" :class="{ on: held.right }">▶</div>
       </template>
+      <button v-if="arcade && phase !== 'done'" type="button" class="pb-skip" @pointerdown.stop @click.stop="$emit('quit')">やめる</button>
+      <slot />
       <button v-if="canSkip" type="button" class="pb-skip" @pointerdown.stop @click.stop="finish">結果へ ▶</button>
     </div>
   </div>
@@ -53,6 +64,7 @@ import { TIER_COLORS } from "@/components/pinballView";
 const PULL_PX = 200; // この距離を下に引くと全力
 const PORT_SHOW_MS = 2400; // ポートに入ってから landed まで
 const POP_MS = 1000;
+const LOST_MS = 1400; // ミニゲーム: 玉を失ってから次の玉まで
 const KEYS_LEFT = ["ArrowLeft", "KeyZ", "ShiftLeft", "KeyA"];
 const KEYS_RIGHT = ["ArrowRight", "Slash", "ShiftRight", "KeyD", "KeyM"];
 
@@ -93,11 +105,13 @@ const POP_TEXT = {
   save: () => ({ text: "SAVE!", cls: "lime" }),
   finale: () => ({ text: "結界解除", cls: "lime big jp" }),
   drain: () => ({ text: "ROUTING…", cls: "cyan" }),
+  lost: (e) => ({ text: e.balls > 0 ? `BALL LOST(残り ${e.balls})` : "GAME OVER", cls: "red big" }),
 };
 
 export default {
   props: {
     targetTier: { type: String, default: null },
+    arcade: { type: Boolean, default: false },
   },
   data() {
     return {
@@ -111,6 +125,11 @@ export default {
       showMini: false,
       hasView: false, // 3D で描けているか(描けない時は上から見た 2D なので見取り図は出さない)
       reducedMotion: false,
+      // ミニゲーム
+      score: 0,
+      balls: P.GAME_BALLS,
+      ballsMax: P.GAME_BALLS,
+      mult: 1,
     };
   },
   computed: {
@@ -132,7 +151,7 @@ export default {
   },
   mounted() {
     this.reducedMotion = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-    this.game = P.newGame();
+    this.game = P.newGame({ mode: this.arcade ? "game" : "omikuji" });
     if (this.targetTier) P.setTarget(this.game, this.targetTier);
     window.addEventListener("resize", this.resize);
     window.addEventListener("keydown", this.onKey);
@@ -277,7 +296,7 @@ export default {
       this._rangAt = performance.now();
       this._perf = { n: 0, sum: 0, checked: false };
       this.showMini = true;
-      this.$emit("rang");
+      if (!this.arcade) this.$emit("rang");
     },
 
     // ---- 毎フレーム ----
@@ -298,7 +317,15 @@ export default {
         for (const e of g.events.splice(0)) this.onEvent(e);
         this.gamePhase = g.phase;
         // 結果が届かないまま長く待った(通信が止まった等)→ 閉じる(ページが状態を取り直す)
-        if (!this.targetTier && this.sinceRang > P.RESULT_WAIT_MAX) this.finish();
+        if (!this.arcade && !this.targetTier && this.sinceRang > P.RESULT_WAIT_MAX) this.finish();
+        if (this.arcade) {
+          this.balls = g.balls;
+          this.mult = g.mult;
+          if (g.score !== this.score) {
+            this.score = g.score;
+            this.$emit("score", g.score);
+          }
+        }
         this.measure(dt);
       }
       if (this.view) this.view.render(g, dt);
@@ -320,8 +347,14 @@ export default {
     onEvent(e) {
       if (this.view) this.view.onEvent(e, this.game);
       const f = POP_TEXT[e.type];
-      if (f) this.pop(f(e));
+      if (f) {
+        const p = f(e);
+        if (e.mult) p.text += ` ×${e.mult}`;
+        if (e.points) p.text += ` +${e.points.toLocaleString()}`;
+        this.pop(p);
+      }
       if (e.type === "port") this.onPort(e);
+      if (this.arcade) this.onArcadeEvent(e);
     },
     pop(p) {
       const key = (this._popKey = (this._popKey || 0) + 1);
@@ -335,6 +368,22 @@ export default {
       this.phase = "port";
       this.banner = { tier: e.tier, i: e.i, color: "#" + TIER_COLORS[e.tier].toString(16).padStart(6, "0") };
       this.later(PORT_SHOW_MS, () => this.finish());
+    },
+    // ミニゲーム: 玉を失ったら少し見せてから次の玉、尽きたら over
+    onArcadeEvent(e) {
+      const g = this.game;
+      if (e.type === "lost") {
+        // 押したままの指・キーは次の玉に持ち越さない
+        this._pointers = {};
+        this.syncHeld();
+        this.later(LOST_MS, () => P.nextBall(g));
+      } else if (e.type === "nextBall") {
+        this.phase = "ritual";
+        this.showMini = false;
+      } else if (e.type === "over") {
+        this.phase = "done";
+        this.$emit("over", { score: g.score, durationMs: Math.round(g.playT * 1000), stats: Object.assign({}, g.stats) });
+      }
     },
     finish() {
       if (this.phase === "done") return;
@@ -479,6 +528,9 @@ export default {
   color: #b6c9ff;
   font-size: 0.78rem;
 }
+.pb-hint-low {
+  top: 78px;
+}
 .pb-hint-small {
   top: auto;
   bottom: 22px;
@@ -611,6 +663,43 @@ export default {
 }
 .pb-flip-right {
   right: 14px;
+}
+.pb-score {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  text-shadow: 0 0 10px #38e8ff;
+}
+.pb-score-num {
+  font-size: 1.6rem;
+  font-weight: 900;
+  line-height: 1.1;
+}
+.pb-score-sub {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+}
+.pb-ball {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 6px #7fe9ff;
+}
+.pb-ball.used {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  box-shadow: none;
+}
+.pb-mult {
+  color: #ffc45a;
+  font-weight: 900;
+  margin-left: 4px;
 }
 .pb-skip {
   position: absolute;

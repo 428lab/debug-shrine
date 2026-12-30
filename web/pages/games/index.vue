@@ -50,6 +50,13 @@ export default {
           kana: "ごじばらい",
           desc: "落ちてくる誤字の間違いをタップ。らぼみのお祓いで正しい文字に直せ!",
         },
+        {
+          path: "/games/pinball",
+          icon: "/games/pinball.svg",
+          name: "サイバー弾き盤",
+          kana: "さいばーはじきばん",
+          desc: "おみくじのピンボールで点数勝負。玉は 3 個、倍率を上げて大量得点を狙え!",
+        },
       ],
     };
   },
