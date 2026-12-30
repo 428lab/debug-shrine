@@ -8,7 +8,7 @@
       <div class="d-flex align-items-center flex-wrap gap-2">
         <span class="nc-sub">{{ conn.method === "nip07" ? "ブラウザ拡張(NIP-07)" : "リモート署名(NIP-46)" }}で連携中</span>
         <code class="nc-npub">{{ npubShort }}</code>
-        <button type="button" class="btn btn-sm btn-outline-light ms-auto" :disabled="busy" @click="unlink">連携を外す</button>
+        <button type="button" class="btn btn-sm btn-ghost ms-auto" :disabled="busy" @click="unlink">連携を外す</button>
       </div>
       <p v-if="!compact" class="nc-sub mt-2 mb-0">
         参拝・おみくじ・ミニゲームの結果を「Nostr に投稿」ボタンから投稿できます。投稿先は、あなたのリレーリスト(NIP-65)のリレーです。
@@ -24,7 +24,7 @@
         <button v-if="nip07" type="button" class="btn btn-sm btn-light" :disabled="busy" @click="linkNip07">
           ブラウザ拡張(NIP-07)で連携
         </button>
-        <button type="button" class="btn btn-sm btn-outline-light" :disabled="busy" @click="mode = mode === 'bunker' ? '' : 'bunker'">
+        <button type="button" class="btn btn-sm btn-ghost" :disabled="busy" @click="mode = mode === 'bunker' ? '' : 'bunker'">
           リモート署名(NIP-46)で連携
         </button>
       </div>
@@ -42,8 +42,8 @@
         <div v-if="connectUri" class="mt-2">
           <textarea class="form-control form-control-sm nc-uri" rows="3" readonly :value="connectUri" @focus="$event.target.select()"></textarea>
           <div class="d-flex gap-2 mt-1 align-items-center">
-            <a :href="connectUri" class="btn btn-sm btn-outline-light">アプリで開く</a>
-            <button type="button" class="btn btn-sm btn-outline-light" @click="copyUri">{{ copied ? "コピーしました" : "コピー" }}</button>
+            <a :href="connectUri" class="btn btn-sm btn-ghost">アプリで開く</a>
+            <button type="button" class="btn btn-sm btn-ghost" @click="copyUri">{{ copied ? "コピーしました" : "コピー" }}</button>
             <span class="nc-sub">署名アプリで承認されるのを待っています<span class="dots"></span></span>
             <button type="button" class="btn btn-sm btn-link p-0" @click="cancelConnect">やめる</button>
           </div>

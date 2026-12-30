@@ -96,7 +96,7 @@
       />
       <MinigameHistory
         v-if="user && user.screen_name"
-        class="mt-4"
+        class="mt-3"
         :screen-name="user.screen_name"
       />
       <GithubStats
@@ -108,12 +108,12 @@
       />
       <HfStats
         v-if="user && user.screen_name"
-        class="mt-4"
+        class="mt-3"
         :screen-name="user.screen_name"
         :github-id="user.github_id"
         editable
       />
-      <NostrConnect class="mt-4" />
+      <NostrConnect class="mt-3" />
       <SanpaiGrass
         v-if="user && user.screen_name"
         class="mt-3"
