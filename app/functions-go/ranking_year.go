@@ -121,11 +121,14 @@ func loadYearBase(ctx context.Context, client *firestore.Client) (*yearBaseDoc, 
 	if err := snap.DataTo(&stored); err != nil {
 		return nil, err
 	}
+	// 合計が入っていない基準は信用しない(未作成として作り直させる)。
+	// saveYearBase は必ず中身のある JSON を書くので、正常な基準はここに来ない。
+	if len(stored.Totals) == 0 {
+		return nil, nil
+	}
 	var totals yearBaseTotals
-	if len(stored.Totals) > 0 {
-		if err := json.Unmarshal(stored.Totals, &totals); err != nil {
-			return nil, err
-		}
+	if err := json.Unmarshal(stored.Totals, &totals); err != nil {
+		return nil, err
 	}
 	return &yearBaseDoc{YearKey: stored.YearKey, Through: stored.Through, Battle: totals.Battle, Points: totals.Points}, nil
 }

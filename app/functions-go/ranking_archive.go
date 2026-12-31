@@ -278,10 +278,13 @@ func placeIDs(scores []periodScore) map[int][]string {
 func grantCrowns(ctx context.Context, client *firestore.Client, periodType, metric, periodKey string, scores []periodScore) error {
 	var errs []error
 	for place, ids := range placeIDs(scores) {
-		errs = append(errs, grantCrown(ctx, client, crownIDFor(periodType, metric, place), periodKey, ids))
+		errs = append(errs, grantCrownFn(ctx, client, crownIDFor(periodType, metric, place), periodKey, ids))
 	}
 	return errors.Join(errs...)
 }
+
+// grantCrownFn は称号の付与。テストで失敗を起こすために差し替える。
+var grantCrownFn = grantCrown
 
 // grantCrown は1つの称号を ids の全員に1回ぶん加算する。
 //

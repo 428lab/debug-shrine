@@ -2,6 +2,7 @@ package gofunctions
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"testing"
 	"time"
@@ -1116,27 +1117,101 @@ func TestClosePeriod_WeekRetryAfterCrashBeforeArchive(t *testing.T) {
 	}
 }
 
-// 称号を付けられなかったら、アーカイブを書かずにエラーで戻る(次の実行で締め直す)。
+// 称号を付けられなかったら、アーカイブを書かずにエラーで戻り、期間のキーも進めない
+// (次の実行で締め直す)。
 func TestClosePeriod_CrownFailureLeavesNoArchive(t *testing.T) {
 	client := emulatorClient(t)
+	ctx := context.Background()
+
+	stateRef := client.Collection("cache_data").Doc(periodStateDocID)
+	archiveRef := client.Collection("ranking_archive").Doc("week_2012-06-04")
+	for _, ref := range []*firestore.DocumentRef{
+		stateRef, archiveRef,
+		client.Collection("cache_data").Doc("ranking_cache" + yearCacheDocSuffix),
+		client.Collection("cache_data").Doc(yearBaseDocID),
+	} {
+		keepDoc(t, ref)
+	}
+	archiveRef.Delete(ctx)
 
 	prefix := "TestCrownFail_"
 	id := prefix + "a"
-	start := time.Date(2012, 6, 4, 0, 0, 0, 0, jst)
+	start := time.Date(2012, 6, 4, 0, 0, 0, 0, jst) // 月曜
 	seedYearLog(t, client, prefix, "sanpai_logs", "a", 10, start.Add(time.Hour))
-	archiveRef := client.Collection("ranking_archive").Doc("week_2012-06-04")
-	archiveRef.Delete(context.Background())
-	t.Cleanup(func() { archiveRef.Delete(context.Background()) })
+	users := []rankingUpdateUserDoc{{ID: id, DisplayName: "A", ScreenName: "screen" + id}}
 
-	// 取り消し済みのコンテキストでは称号を付けられない。
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	scores := []periodScore{{ID: id, Value: 10}}
-	if err := grantCrowns(ctx, client, "week", "points", "2012-06-04", scores); err == nil {
-		t.Fatal("付けられなかったらエラーを返すべき")
+	orig := grantCrownFn
+	t.Cleanup(func() { grantCrownFn = orig })
+	grantCrownFn = func(context.Context, *firestore.Client, string, string, []string) error {
+		return errors.New("付与に失敗(テスト)")
 	}
-	if _, err := archiveRef.Get(context.Background()); err == nil {
-		t.Error("アーカイブがあってはいけない")
+
+	profiles := map[string]rankingProfile{id: {ScreenName: "screen" + id}}
+	if err := closePeriod(ctx, client, "week", "2012-06-04", start, start.AddDate(0, 0, 7), profiles); err == nil {
+		t.Fatal("称号を付けられなかったらエラーを返すべき")
+	}
+	if _, err := archiveRef.Get(ctx); err == nil {
+		t.Fatal("称号を付けられなかった締めでアーカイブを作ってはいけない")
+	}
+
+	// 毎時の更新から見ても、その週のキーは進まない。
+	if err := savePeriodState(ctx, client, &periodStateDoc{WeekKey: "2012-06-04", MonthKey: "2012-06", YearKey: "2012"}); err != nil {
+		t.Fatalf("seed state: %v", err)
+	}
+	now := time.Date(2012, 6, 11, 1, 0, 0, 0, jst) // 翌週の月曜
+	if err := appendPeriodRankings(ctx, client, map[string]interface{}{}, users, users, now); err != nil {
+		t.Fatalf("appendPeriodRankings: %v", err)
+	}
+	state, err := loadPeriodState(ctx, client)
+	if err != nil {
+		t.Fatalf("loadPeriodState: %v", err)
+	}
+	if state.WeekKey != "2012-06-04" {
+		t.Errorf("締められなかった週のキーを進めてはいけない: %+v", state)
+	}
+
+	// 付与が通るようになれば、次の実行で締まってキーが進む。
+	grantCrownFn = orig
+	if err := appendPeriodRankings(ctx, client, map[string]interface{}{}, users, users, now.Add(time.Hour)); err != nil {
+		t.Fatalf("appendPeriodRankings 2: %v", err)
+	}
+	if _, err := archiveRef.Get(ctx); err != nil {
+		t.Errorf("次の実行で締まるべき: %v", err)
+	}
+	state, err = loadPeriodState(ctx, client)
+	if err != nil {
+		t.Fatalf("loadPeriodState: %v", err)
+	}
+	if state.WeekKey != "2012-06-11" {
+		t.Errorf("締まったらキーが進むべき: %+v", state)
+	}
+}
+
+// 合計の入っていない基準(形の違うドキュメント)は信用せず、作り直す。
+func TestLoadYearBase_WithoutTotalsIsRebuilt(t *testing.T) {
+	client := emulatorClient(t)
+	ctx := context.Background()
+
+	ref := client.Collection("cache_data").Doc(yearBaseDocID)
+	keepDoc(t, ref)
+	if _, err := ref.Set(ctx, map[string]interface{}{
+		"year_key": "2011", "through": time.Date(2011, 3, 1, 0, 0, 0, 0, jst),
+		"points": map[string]interface{}{"x": int64(5)},
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	base, err := loadYearBase(ctx, client)
+	if err != nil || base != nil {
+		t.Fatalf("合計の無い基準は未作成として扱う: %+v %v", base, err)
+	}
+	prefix := "TestBaseRebuild_"
+	seedYearLog(t, client, prefix, "sanpai_logs", "a", 9, time.Date(2011, 2, 2, 12, 0, 0, 0, jst))
+	rebuilt, err := advanceYearBase(ctx, client, time.Date(2011, 1, 1, 0, 0, 0, 0, jst), "2011", time.Date(2011, 3, 1, 0, 0, 0, 0, jst))
+	if err != nil {
+		t.Fatalf("advanceYearBase: %v", err)
+	}
+	if rebuilt.Points[prefix+"a"] != 9 {
+		t.Errorf("年初から作り直されていない: %+v", rebuilt)
 	}
 }
 
@@ -1145,12 +1220,25 @@ func TestRankingUpdate_TotalAndPeriodsAreMerged(t *testing.T) {
 	client := emulatorClient(t)
 	ctx := context.Background()
 
+	// この実行で書き直されないフィールド(ぽいんとを間引いた回の前回値にあたる)が、
+	// トータルの書き込みでも期間ぶんの書き込みでも消えないこと。
+	cacheRef := client.Collection("cache_data").Doc("ranking_cache")
+	if _, err := cacheRef.Set(ctx, map[string]interface{}{"kept_from_previous_run": "yes"}, firestore.MergeAll); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	t.Cleanup(func() {
+		cacheRef.Update(context.Background(), []firestore.Update{{Path: "kept_from_previous_run", Value: firestore.Delete}})
+	})
+
 	if err := runRankingUpdate(ctx, client); err != nil {
 		t.Fatalf("runRankingUpdate: %v", err)
 	}
-	snap, err := client.Collection("cache_data").Doc("ranking_cache").Get(ctx)
+	snap, err := cacheRef.Get(ctx)
 	if err != nil {
 		t.Fatalf("get: %v", err)
+	}
+	if v, _ := snap.DataAt("kept_from_previous_run"); v != "yes" {
+		t.Errorf("書き直さないフィールドが消えた: %v", v)
 	}
 	for _, field := range []string{"ranking", "points_ranking", "latest_update", "battle_week_top", "battle_week_ranks", "battle_month_top", "battle_month_ranks"} {
 		if _, err := snap.DataAt(field); err != nil {
