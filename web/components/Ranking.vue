@@ -150,6 +150,7 @@ export default {
       myPointRanking: null,
       // periods["battle_week"] = { ranking: [...], my_rank: {...} }
       periods: {},
+      battleYearSince: "",
       latestUpdate: null,
     };
   },
@@ -208,6 +209,12 @@ export default {
     // ように注記する。
     headerNote() {
       if (this.fellBack || this.period === "total") return "";
+      // せんとうりょくの記録が年の途中から始まっている年(2026年)は、
+      // いつからの集計かを添える。
+      if (this.isBattleMetric && this.period === "year" && this.battleYearSince) {
+        const [y, m, d] = this.battleYearSince.split("-").map(Number);
+        return `${y}年${m}月${d}日以降に伸びたせんとうりょく(それ以前は記録がありません)`;
+      }
       return this.isBattleMetric
         ? this.periodLabel + "で伸びたせんとうりょく"
         : this.periodLabel + "に獲得したぽいんと";
@@ -240,6 +247,7 @@ export default {
         this.myRanking = response.data.my_rank;
         this.myPointRanking = response.data.my_point_rank;
         this.periods = response.data.periods || {};
+        this.battleYearSince = response.data.battle_year_since || "";
         this.latestUpdate = response.data.latest_update;
         this.state = "loaded";
       } catch (e) {

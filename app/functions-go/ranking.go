@@ -92,6 +92,9 @@ type rankingResponse struct {
 	// Periods のキーは "{battle,points}_{week,month,year}"。フロントは選択中の
 	// 指標×期間で引く。
 	Periods map[string]periodRankingResponse `json:"periods"`
+	// BattleYearSince は、今年の年間せんとうりょくが年の途中からの集計のときの
+	// 開始日("2026-07-01")。年の全体が集計できていれば空(battleSince)。
+	BattleYearSince string `json:"battle_year_since,omitempty"`
 }
 
 func rankingHandler(w http.ResponseWriter, r *http.Request) {
@@ -155,7 +158,7 @@ func setRankingCacheHeaders(w http.ResponseWriter, screenName string) {
 }
 
 func buildRankingResponse(ctx context.Context, client *firestore.Client, screenName string) (rankingResponse, error) {
-	return buildRankingResponseFromDoc(ctx, client, "ranking_cache", screenName, time.Now())
+	return buildRankingResponseFromDoc(ctx, client, "ranking_cache", screenName, rankingNow())
 }
 
 // buildRankingResponseFromDoc は buildRankingResponse の本体。ドキュメントIDと
@@ -212,7 +215,8 @@ func buildRankingResponseFromDoc(ctx context.Context, client *firestore.Client, 
 			"points_month": buildPeriodResponse(doc.PointsMonthTop, doc.PointsMonthRanks, screenName),
 		},
 	}
-	_, yearKey := yearBounds(now)
+	yearStart, yearKey := yearBounds(now)
+	resp.BattleYearSince = battleSince(yearStart, yearStart.AddDate(1, 0, 0))
 	battleYear, pointsYear := currentYearRankings(<-yearCh, yearKey)
 	resp.Periods["battle_year"] = buildPeriodResponse(battleYear.top, battleYear.ranks, screenName)
 	resp.Periods["points_year"] = buildPeriodResponse(pointsYear.top, pointsYear.ranks, screenName)

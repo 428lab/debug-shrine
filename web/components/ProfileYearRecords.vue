@@ -42,7 +42,7 @@
     <div v-if="ranks.length > 0" class="badges mt-2">
       <span v-for="r in ranks" :key="r.key" class="badge-chip rank-chip" :title="r.title">
         <i class="fas fa-fw" :class="r.icon"></i>
-        年間{{ r.label }} {{ r.rank }}位
+        年間{{ r.label }} {{ r.rank }}位<span v-if="r.note" class="rank-note">{{ r.note }}</span>
       </span>
     </div>
 
@@ -92,7 +92,11 @@ export default {
           label: "せんとうりょく",
           icon: "fa-fist-raised",
           rank: y.battle_rank,
-          title: `${y.year}年に伸びたせんとうりょく ${(y.battle_value || 0).toLocaleString()} bp`,
+          // ホバーできない端末でも分かるよう、途中からの集計は文字でも出す
+          note: y.battle_since ? `(${this.sinceLabel(y.battle_since)}以降)` : "",
+          title:
+            `${y.year}年に伸びたせんとうりょく ${(y.battle_value || 0).toLocaleString()} bp` +
+            (y.battle_since ? `(${this.sinceLabel(y.battle_since)}以降の集計)` : ""),
         });
       }
       if (y.points_rank) {
@@ -105,6 +109,19 @@ export default {
         });
       }
       return out;
+    },
+  },
+  watch: {
+    // 別の人のプロフィールへ移ったら、選んでいた年を持ち越さない。
+    years() {
+      this.selectedYear = null;
+    },
+  },
+  methods: {
+    // "2026-07-01" → "7月1日"
+    sinceLabel(since) {
+      const [, m, d] = since.split("-").map(Number);
+      return `${m}月${d}日`;
     },
   },
 };
@@ -195,10 +212,10 @@ export default {
   font-size: 0.85rem;
   white-space: nowrap;
 }
-/* 年間の実績は藍寄りにして、通算の称号と区別する */
-.badge-chip.year-chip {
-  border-color: rgba(120, 170, 255, 0.5);
-  background: rgba(120, 170, 255, 0.1);
+.rank-note {
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  margin-left: 2px;
 }
 .badge-chip.rank-chip {
   background: rgba(255, 255, 255, 0.06);

@@ -14,6 +14,7 @@ package gofunctions
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
 
@@ -47,15 +48,18 @@ func rankingCloseRetryHandler(ctx context.Context, _ cloudevents.Event) error {
 func runRankingCloseRetry(ctx context.Context, client *firestore.Client, now time.Time) error {
 	weekStart, _, _, _ := periodBounds(now)
 	prevStart := weekStart.AddDate(0, 0, -7)
-	if err := closePeriodIfMissing(ctx, client, "week", prevStart, weekStart); err != nil {
-		return err
+	// 片方が失敗してももう片方は試す(年を締めたくてキックしたのに、関係のない
+	// 週の失敗で年まで届かない、を避ける)。
+	weekErr := closePeriodIfMissing(ctx, client, "week", prevStart, weekStart)
+	if weekErr != nil {
+		log.Printf("rankingCloseRetry: week の締めに失敗: %v", weekErr)
 	}
+	var yearErr error
 	yearStart, _ := yearBounds(now)
-	prevYearStart := yearStart.AddDate(-1, 0, 0)
-	if prevYearStart.Year() < yearRankingFirstYear {
-		return nil
+	if prevYearStart := yearStart.AddDate(-1, 0, 0); prevYearStart.Year() >= yearRankingFirstYear {
+		yearErr = closePeriodIfMissing(ctx, client, "year", prevYearStart, yearStart)
 	}
-	return closePeriodIfMissing(ctx, client, "year", prevYearStart, yearStart)
+	return errors.Join(weekErr, yearErr)
 }
 
 // closePeriodIfMissing は指定した期間を、まだアーカイブが無ければ締める。

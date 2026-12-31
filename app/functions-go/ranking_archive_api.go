@@ -214,7 +214,7 @@ func loadArchiveDetail(ctx context.Context, client *firestore.Client, periodType
 
 // battleSince は、せんとうりょくの獲得ログが期間の途中から始まっている場合に
 // その開始日を返す(純関数)。期間がログの始まり(battleLogsEpoch)をまたいで
-// いなければ空。当てはまるのは2026年の年間だけ(7月以降の集計になる)。
+// いなければ空。年間で当てはまるのは2026年だけ(7月以降の集計になる)。
 func battleSince(start, end time.Time) string {
 	if start.Before(battleLogsEpoch) && end.After(battleLogsEpoch) {
 		return battleLogsEpoch.Format("2006-01-02")

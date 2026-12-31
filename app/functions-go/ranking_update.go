@@ -97,21 +97,32 @@ func runRankingUpdate(ctx context.Context, client *firestore.Client) error {
 		}
 	}
 
-	data := map[string]interface{}{
+	// トータルを先に書く。この後の期間の処理(締めは月初・年初に時間が掛かる)が
+	// 関数の制限時間に掛かっても、トータルの更新までは巻き添えにしない。
+	cacheRef := client.Collection("cache_data").Doc("ranking_cache")
+	if _, err := cacheRef.Set(ctx, map[string]interface{}{
 		"ranking":        ranking,
 		"points_ranking": pointsRanking,
 		"latest_update":  firestore.ServerTimestamp,
+	}, firestore.MergeAll); err != nil {
+		return err
 	}
 
-	// 期間ランキング(週間・月間・年間)。失敗してもトータルの更新は止めない
+	// 期間ランキング(週間・月間・年間)。失敗してもエラーにしない
 	// (期間分は前回値がMergeAllで残るため、次の実行で追いつく)。
-	if err := appendPeriodRankings(ctx, client, data, battleUsers, pointUsers, time.Now()); err != nil {
+	periodData := map[string]interface{}{}
+	if err := appendPeriodRankings(ctx, client, periodData, battleUsers, pointUsers, rankingNow()); err != nil {
 		log.Printf("rankingUpdate: period rankings skipped: %v", err)
 	}
-
-	_, err = client.Collection("cache_data").Doc("ranking_cache").Set(ctx, data, firestore.MergeAll)
+	if len(periodData) == 0 {
+		return nil
+	}
+	_, err = cacheRef.Set(ctx, periodData, firestore.MergeAll)
 	return err
 }
+
+// rankingNow は期間の判定に使う現在時刻。テストで差し替える。
+var rankingNow = time.Now
 
 // appendPeriodRankings は週間・月間のランキングを data に足し、年間のランキングを
 // 別ドキュメント(cache_data/ranking_cache_year)に書く。

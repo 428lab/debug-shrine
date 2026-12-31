@@ -143,7 +143,8 @@ func buildPeriodRanking(scores []periodScore) ([]periodEntry, []periodRankEntry)
 	return top, ranks
 }
 
-// loadPeriodState は期間状態を読む。未作成なら空を返す(初回は締めを走らせない)。
+// loadPeriodState は期間状態を読む。未作成なら空を返す(キーが空の期間は、キーの
+// 変化による締めを走らせない。年だけは firstRunYearClosing が前の年を見る)。
 func loadPeriodState(ctx context.Context, client *firestore.Client) (*periodStateDoc, error) {
 	snap, err := client.Collection("cache_data").Doc(periodStateDocID).Get(ctx)
 	if err != nil {
@@ -235,10 +236,8 @@ func eachSanpaiLogSince(ctx context.Context, client *firestore.Client, since tim
 // aggregatePeriodLogRange は [start, end) の範囲を github_id ごとに合計する。
 func aggregatePeriodLogRange(ctx context.Context, client *firestore.Client, collection string, start, end time.Time) (map[string]int64, error) {
 	totals := map[string]int64{}
-	err := eachPeriodLogSince(ctx, client, collection, start, func(id string, point int64, ts time.Time) {
-		if ts.Before(end) {
-			totals[id] += point
-		}
+	err := eachPeriodLog(ctx, client, collection, start, end, func(id string, point int64, ts time.Time) {
+		totals[id] += point
 	})
 	if err != nil {
 		return nil, err
@@ -247,13 +246,23 @@ func aggregatePeriodLogRange(ctx context.Context, client *firestore.Client, coll
 }
 
 // eachPeriodLogSince は since 以降の獲得ログをコレクショングループで横断し、
-// 1件ずつコールバックする。上限は呼び出し側でフィルタする(同一フィールドの
-// 範囲指定を2つ重ねるより、読み取り件数が同じで扱いが簡単なため)。
+// 1件ずつコールバックする(上限なし。今の週・月の集計用)。
 //
 // collection は sanpai_logs(ぽいんと)か battle_logs(せんとうりょく)。
 // どちらも {add_point, timestamp} の形で、親の親がユーザードキュメント。
 func eachPeriodLogSince(ctx context.Context, client *firestore.Client, collection string, since time.Time, fn func(userID string, point int64, ts time.Time)) error {
-	iter := client.CollectionGroup(collection).Where("timestamp", ">=", since).Documents(ctx)
+	return eachPeriodLog(ctx, client, collection, since, time.Time{}, fn)
+}
+
+// eachPeriodLog は [since, until) の獲得ログを横断する。until がゼロ値なら上限なし。
+// 閉じた期間の集計(締め・年間の基準)は上限をクエリに入れる。後から締め直す
+// ときに、期間の後ろに溜まったログまで読まないため(年の締めで効く)。
+func eachPeriodLog(ctx context.Context, client *firestore.Client, collection string, since, until time.Time, fn func(userID string, point int64, ts time.Time)) error {
+	q := client.CollectionGroup(collection).Where("timestamp", ">=", since)
+	if !until.IsZero() {
+		q = q.Where("timestamp", "<", until)
+	}
+	iter := q.Documents(ctx)
 	defer iter.Stop()
 	for {
 		doc, err := iter.Next()

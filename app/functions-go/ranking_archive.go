@@ -167,9 +167,8 @@ func closePeriod(
 // closePeriodWithin は closePeriod の本体。readTimeout が正なら、ログの集計
 // (読み取り)だけをその時間で打ち切る。
 //
-// 時間を区切るのは読み取りだけで、書き込み(年間順位・アーカイブ・称号)には
-// 掛けない。区切りが書き込みの途中に来ると「アーカイブはあるのに称号が無い」
-// 状態で止まりうるため。読み取りの途中で打ち切られた場合は何も書かずに戻る。
+// 時間を区切るのは読み取りだけで、書き込み(年間順位・称号・アーカイブ)には
+// 掛けない。読み取りの途中で打ち切られた場合は何も書かずに戻る。
 func closePeriodWithin(
 	ctx context.Context,
 	client *firestore.Client,
@@ -201,8 +200,8 @@ func closePeriodWithin(
 	pointsTop, pointsRanks := buildPeriodRanking(pointsScores)
 
 	// 年間は全員ぶんの順位を本人の記録にも残す(プロフィールの年間の記録用)。
-	// アーカイブより先に書く。値の上書きなのでやり直しても同じ結果になり、ここで
-	// 失敗したらアーカイブを作らずに戻って、次の実行で締めごとやり直せる。
+	// 値の上書きなのでやり直しても同じ結果になり、ここで失敗したらアーカイブを
+	// 作らずに戻って、次の実行で締めごとやり直せる。
 	if periodType == "year" {
 		if err := saveYearRanks(ctx, client, periodKey, yearRankResults(battleScores, pointsScores)); err != nil {
 			return err
@@ -220,13 +219,17 @@ func closePeriodWithin(
 		PointsTop:   capEntries(pointsTop, archiveTopLimitFor(periodType)),
 		PointsRanks: pointsRanks,
 	}
+	// 1〜3位へ称号を付与。ランキングが空(誰も伸びなかった等)なら誰にも付けない。
+	//
+	// アーカイブより先に付ける。アーカイブの存在を「締めが最後まで終わった」印に
+	// するため(年の締めは、アーカイブがあれば締め済みとして読み直さない。closeOne)。
+	// 付与は同じ期間について冪等なので、この後で落ちてやり直しても回数は増えない。
+	grantCrowns(ctx, client, periodType, "battle", periodKey, battleScores)
+	grantCrowns(ctx, client, periodType, "points", periodKey, pointsScores)
+
 	if _, err := client.Collection("ranking_archive").Doc(archiveDocID(periodType, periodKey)).Set(ctx, doc); err != nil {
 		return err
 	}
-
-	// 1〜3位へ称号を付与。ランキングが空(誰も伸びなかった等)なら誰にも付けない。
-	grantCrowns(ctx, client, periodType, "battle", periodKey, battleScores)
-	grantCrowns(ctx, client, periodType, "points", periodKey, pointsScores)
 	return nil
 }
 
@@ -264,7 +267,7 @@ func placeIDs(scores []periodScore) map[int][]string {
 }
 
 // grantCrowns は1〜3位にそれぞれの称号を1つ加算する。1人失敗しても他を止めない
-// (アーカイブ自体は保存済みで、称号は後追いで直せるため)。
+// (失敗はログに残す。称号は後追いで直せるため、締め全体は止めない)。
 func grantCrowns(ctx context.Context, client *firestore.Client, periodType, metric, periodKey string, scores []periodScore) {
 	for place, ids := range placeIDs(scores) {
 		grantCrown(ctx, client, crownIDFor(periodType, metric, place), periodKey, ids)
@@ -273,9 +276,9 @@ func grantCrowns(ctx context.Context, client *firestore.Client, periodType, metr
 
 // grantCrown は1つの称号を ids の全員に1回ぶん加算する。
 //
-// 同じ期間のぶんを二重に足さない。締めは「アーカイブを保存 → 称号を付与」の順で、
-// 付与の途中で関数が落ちると期間のキーが進まず、次の実行で同じ期間をもう一度
-// 締める。そのとき既に付けた人へもう1回足してしまわないよう、最後に付けた期間
+// 同じ期間のぶんを二重に足さない。締めは「称号を付与 → アーカイブを保存」の順で、
+// 途中で関数が落ちると期間のキーが進まず、次の実行で同じ期間をもう一度締める。
+// そのとき既に付けた人へもう1回足してしまわないよう、最後に付けた期間
 // (latest_period)が今回と同じなら何もしない。
 func grantCrown(ctx context.Context, client *firestore.Client, crownID, periodKey string, ids []string) {
 	if crownID == "" {

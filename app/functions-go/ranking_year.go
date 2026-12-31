@@ -46,7 +46,7 @@ const yearCacheDocSuffix = "_year"
 // 300秒)を巻き添えにしないよう、ここで切り上げる。切り上げた年はキーを進めない
 // ので次の実行でやり直す。どうしても終わらない場合は rankingCloseRetryGo
 // (540秒)を手でキックする(closeOne)。
-const yearCloseTimeout = 180 * time.Second
+var yearCloseTimeout = 180 * time.Second // テストで差し替えるので var
 
 // yearBaseTimeout は基準の作り直し・追いつきに使ってよい時間。
 const yearBaseTimeout = 120 * time.Second

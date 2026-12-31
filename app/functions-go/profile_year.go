@@ -31,6 +31,9 @@ type profileYear struct {
 	BattleValue int64 `json:"battle_value,omitempty"`
 	PointsRank  int64 `json:"points_rank,omitempty"`
 	PointsValue int64 `json:"points_value,omitempty"`
+	// BattleSince は、その年のせんとうりょくが年の途中からの集計のときの開始日
+	// ("2026-07-01")。年の全体が集計できていれば空(battleSince)。
+	BattleSince string `json:"battle_since,omitempty"`
 	// Achievements は年間の実績。称号と同じく全件返し、取ったものに achieved。
 	Achievements []profileBadge `json:"achievements"`
 }
@@ -192,6 +195,8 @@ func computeProfileYears(days []sanpaiHistoryDay, omikuji []omikujiLogDoc, ranks
 	years := make([]profileYear, 0, len(byYear))
 	for y, a := range byYear {
 		a.year.Closed = y < thisYear
+		yearStart := time.Date(y, 1, 1, 0, 0, 0, 0, jstLocation)
+		a.year.BattleSince = battleSince(yearStart, yearStart.AddDate(1, 0, 0))
 		a.year.Months = len(a.months)
 		if r, ok := ranks[strconv.Itoa(y)]; ok {
 			a.year.BattleRank, a.year.BattleValue = r.BattleRank, r.BattleValue

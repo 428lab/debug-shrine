@@ -188,11 +188,17 @@ func seedYearLog(t *testing.T, client *firestore.Client, prefix, collection, id 
 	if _, err := userRef.Set(ctx, map[string]interface{}{"screen_name": "screen" + prefix + id}, firestore.MergeAll); err != nil {
 		t.Fatalf("seed user: %v", err)
 	}
-	if _, _, err := userRef.Collection(collection).Add(ctx, map[string]interface{}{
+	logRef, _, err := userRef.Collection(collection).Add(ctx, map[string]interface{}{
 		"add_point": point, "timestamp": at,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("seed %s: %v", collection, err)
 	}
+	// 同じエミュレータでもう一度流しても積み増されないよう、後片付けする。
+	t.Cleanup(func() {
+		logRef.Delete(context.Background())
+		userRef.Delete(context.Background())
+	})
 }
 
 func TestClosePeriod_Year(t *testing.T) {
@@ -309,7 +315,17 @@ func TestClosePeriod_YearKeepsTop100(t *testing.T) {
 	}
 	bw.End()
 	t.Cleanup(func() {
-		client.Collection("ranking_archive").Doc("year_2017").Delete(context.Background())
+		bg := context.Background()
+		client.Collection("ranking_archive").Doc("year_2017").Delete(bg)
+		for id := range profiles {
+			ref := client.Collection("users").Doc(id)
+			if docs, err := ref.Collection("sanpai_logs").Documents(bg).GetAll(); err == nil {
+				for _, d := range docs {
+					d.Ref.Delete(bg)
+				}
+			}
+			ref.Delete(bg)
+		}
 	})
 
 	if err := closePeriod(ctx, client, "year", "2017", start, end, profiles); err != nil {
@@ -360,6 +376,7 @@ func TestGrantCrown_SamePeriodOnlyOnce(t *testing.T) {
 		n, _ := v.(int64)
 		return n
 	}
+	t.Cleanup(func() { ref.Delete(context.Background()) })
 	grantCrown(ctx, client, "week_battle_first", "2026-03-02", []string{id})
 	grantCrown(ctx, client, "week_battle_first", "2026-03-02", []string{id})
 	if got := count(); got != 1 {
@@ -599,8 +616,27 @@ func TestRankingUpdate_WritesYearRanking(t *testing.T) {
 	client := emulatorClient(t)
 	ctx := context.Background()
 
+	for _, ref := range []*firestore.DocumentRef{
+		client.Collection("cache_data").Doc(periodStateDocID),
+		client.Collection("cache_data").Doc("ranking_cache"),
+		client.Collection("cache_data").Doc("ranking_cache" + yearCacheDocSuffix),
+		client.Collection("cache_data").Doc(yearBaseDocID),
+	} {
+		keepDoc(t, ref)
+	}
+
 	// 今この瞬間に伸びたログを1件。年間 = 基準(先月まで) + 今月ぶん に入るはず。
 	id := "TestRankingUpdateYear_a"
+	t.Cleanup(func() {
+		bg := context.Background()
+		ref := client.Collection("users").Doc(id)
+		if docs, err := ref.Collection(battleLogsCollection).Documents(bg).GetAll(); err == nil {
+			for _, d := range docs {
+				d.Ref.Delete(bg)
+			}
+		}
+		ref.Delete(bg)
+	})
 	if _, err := client.Collection("users").Doc(id).Set(ctx, map[string]interface{}{
 		"display_name": "年間の人",
 		"screen_name":  "screenTestRankingUpdateYear_a",
@@ -610,7 +646,7 @@ func TestRankingUpdate_WritesYearRanking(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed user: %v", err)
 	}
-	now := time.Now()
+	now := rankingNow()
 	if _, _, err := client.Collection("users").Doc(id).Collection(battleLogsCollection).Add(ctx, map[string]interface{}{
 		"add_point": int64(4321), "timestamp": now,
 	}); err != nil {
@@ -888,5 +924,160 @@ func TestAppendPeriodRankings_YearIsBasePlusThisMonth(t *testing.T) {
 	}
 	if len(yc.PointsYearRanks) != 1 || yc.PointsYearRanks[0].Value != 123 || len(yc.BattleYearRanks) != 1 || yc.BattleYearRanks[0].Value != 507 {
 		t.Errorf("間引いた回で年間が欠けた・二重に足された: %+v / %+v", yc.PointsYearRanks, yc.BattleYearRanks)
+	}
+}
+
+// 締めの途中(称号を付けた後、アーカイブを書く前)で落ちた状態からのやり直し。
+// アーカイブが無いので締め直され、称号は増えない。
+func TestClosePeriod_YearRetryAfterCrashBeforeArchive(t *testing.T) {
+	client := emulatorClient(t)
+	ctx := context.Background()
+
+	prefix := "TestYearCrashRetry_"
+	id := prefix + "a"
+	start := time.Date(2013, 1, 1, 0, 0, 0, 0, jst)
+	end := start.AddDate(1, 0, 0)
+	seedYearLog(t, client, prefix, "sanpai_logs", "a", 10, start.AddDate(0, 1, 0))
+	profiles := map[string]rankingProfile{id: {ScreenName: "screen" + id}}
+	archiveRef := client.Collection("ranking_archive").Doc("year_2013")
+	archiveRef.Delete(ctx)
+	t.Cleanup(func() { archiveRef.Delete(context.Background()) })
+
+	// 落ちる前に済んでいた書き込みを再現する(年間順位と称号だけがある)。
+	if err := saveYearRanks(ctx, client, "2013", map[string]yearRankResult{id: {PointsRank: 1, PointsValue: 10}}); err != nil {
+		t.Fatalf("saveYearRanks: %v", err)
+	}
+	grantCrown(ctx, client, "year_points_first", "2013", []string{id})
+
+	c := periodClosing{Type: "year", Key: "2013", Start: start, End: end}
+	if err := closeOne(ctx, client, c, profiles); err != nil {
+		t.Fatalf("closeOne: %v", err)
+	}
+	if _, err := archiveRef.Get(ctx); err != nil {
+		t.Fatalf("アーカイブが無ければ締め直すべき: %v", err)
+	}
+	s, err := client.Collection("users").Doc(id).Get(ctx)
+	if err != nil {
+		t.Fatalf("get user: %v", err)
+	}
+	if v, err := s.DataAt("crowns.year_points_first.count"); err != nil || v.(int64) != 1 {
+		t.Errorf("やり直しで称号が増えた・消えた: %v (%v)", v, err)
+	}
+}
+
+// 元日0時の回。12月の月締めと年の締めが同じ実行で起きる。
+func TestAppendPeriodRankings_NewYearClosesMonthAndYear(t *testing.T) {
+	client := emulatorClient(t)
+	ctx := context.Background()
+
+	monthRef := client.Collection("ranking_archive").Doc("month_2026-12")
+	yearRef := client.Collection("ranking_archive").Doc("year_2026")
+	for _, ref := range []*firestore.DocumentRef{
+		client.Collection("cache_data").Doc(periodStateDocID),
+		client.Collection("cache_data").Doc("ranking_cache" + yearCacheDocSuffix),
+		client.Collection("cache_data").Doc(yearBaseDocID),
+		monthRef, yearRef,
+	} {
+		keepDoc(t, ref)
+	}
+	monthRef.Delete(ctx)
+	yearRef.Delete(ctx)
+
+	// 年明け前から動いていた状態: 基準は11月まで入っている。
+	if err := savePeriodState(ctx, client, &periodStateDoc{WeekKey: "2026-12-28", MonthKey: "2026-12", YearKey: "2026"}); err != nil {
+		t.Fatalf("seed state: %v", err)
+	}
+	prefix := "TestNewYearBoth_"
+	id := prefix + "a"
+	if _, err := client.Collection("cache_data").Doc(yearBaseDocID).Set(ctx, yearBaseDoc{
+		YearKey: "2026", Through: time.Date(2026, 12, 1, 0, 0, 0, 0, jst),
+		Battle: map[string]int64{}, Points: map[string]int64{id: 40},
+	}); err != nil {
+		t.Fatalf("seed base: %v", err)
+	}
+	seedYearLog(t, client, prefix, "sanpai_logs", "a", 40, time.Date(2026, 5, 5, 12, 0, 0, 0, jst))
+	seedYearLog(t, client, prefix, "sanpai_logs", "a", 6, time.Date(2026, 12, 31, 23, 59, 0, 0, jst))
+	seedYearLog(t, client, prefix, "sanpai_logs", "a", 2, time.Date(2027, 1, 1, 0, 0, 0, 0, jst)) // 元日0時ちょうどは新しい年
+	users := []rankingUpdateUserDoc{{ID: id, DisplayName: "A", ScreenName: "screen" + id}}
+
+	now := time.Date(2027, 1, 1, 0, 0, 30, 0, jst)
+	if err := appendPeriodRankings(ctx, client, map[string]interface{}{}, users, users, now); err != nil {
+		t.Fatalf("appendPeriodRankings: %v", err)
+	}
+
+	var month, year rankingArchiveDoc
+	for ref, dst := range map[*firestore.DocumentRef]*rankingArchiveDoc{monthRef: &month, yearRef: &year} {
+		snap, err := ref.Get(ctx)
+		if err != nil {
+			t.Fatalf("%s が締められていない: %v", ref.ID, err)
+		}
+		if err := snap.DataTo(dst); err != nil {
+			t.Fatalf("DataTo: %v", err)
+		}
+	}
+	if len(month.PointsTop) != 1 || month.PointsTop[0].Value != 6 {
+		t.Errorf("12月の確定値 = 6 のはず: %+v", month.PointsTop)
+	}
+	if len(year.PointsTop) != 1 || year.PointsTop[0].Value != 46 {
+		t.Errorf("2026年の確定値 = 46 のはず(元日0時のログは入らない): %+v", year.PointsTop)
+	}
+	state, err := loadPeriodState(ctx, client)
+	if err != nil {
+		t.Fatalf("loadPeriodState: %v", err)
+	}
+	if state.MonthKey != "2027-01" || state.YearKey != "2027" {
+		t.Errorf("キーが進んでいない: %+v", state)
+	}
+	// 新しい年の年間は、前の年の基準を引きずらない。
+	var yc yearRankingCacheDoc
+	snap, err := client.Collection("cache_data").Doc("ranking_cache" + yearCacheDocSuffix).Get(ctx)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if err := snap.DataTo(&yc); err != nil {
+		t.Fatalf("DataTo: %v", err)
+	}
+	if yc.PointsYearKey != "2027" || len(yc.PointsYearRanks) != 1 || yc.PointsYearRanks[0].Value != 2 {
+		t.Errorf("2027年の年間 = 2 のはず: key=%q %+v", yc.PointsYearKey, yc.PointsYearRanks)
+	}
+}
+
+// 年の締めに失敗したら年のキーを進めない(次の実行でやり直す)。
+func TestAppendPeriodRankings_FailedYearCloseKeepsKey(t *testing.T) {
+	client := emulatorClient(t)
+	ctx := context.Background()
+
+	yearRef := client.Collection("ranking_archive").Doc("year_2026")
+	for _, ref := range []*firestore.DocumentRef{
+		client.Collection("cache_data").Doc(periodStateDocID),
+		client.Collection("cache_data").Doc("ranking_cache" + yearCacheDocSuffix),
+		client.Collection("cache_data").Doc(yearBaseDocID),
+		yearRef,
+	} {
+		keepDoc(t, ref)
+	}
+	yearRef.Delete(ctx)
+	if err := savePeriodState(ctx, client, &periodStateDoc{WeekKey: "2026-12-28", MonthKey: "2027-01", YearKey: "2026"}); err != nil {
+		t.Fatalf("seed state: %v", err)
+	}
+
+	// 読み取りの時間を使い切った状態を作る。
+	orig := yearCloseTimeout
+	yearCloseTimeout = time.Nanosecond
+	t.Cleanup(func() { yearCloseTimeout = orig })
+
+	now := time.Date(2027, 1, 1, 1, 0, 0, 0, jst)
+	if err := appendPeriodRankings(ctx, client, map[string]interface{}{}, nil, nil, now); err != nil {
+		t.Fatalf("appendPeriodRankings: %v", err)
+	}
+	state, err := loadPeriodState(ctx, client)
+	if err != nil {
+		t.Fatalf("loadPeriodState: %v", err)
+	}
+	if state.YearKey != "2026" {
+		t.Errorf("締めに失敗した年のキーを進めてはいけない: %+v", state)
+	}
+	if _, err := yearRef.Get(ctx); err == nil {
+		t.Error("失敗した締めでアーカイブを作ってはいけない")
 	}
 }
