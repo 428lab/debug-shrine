@@ -11,6 +11,7 @@ package gofunctions
 
 import (
 	"context"
+	"errors"
 	"log"
 	"sort"
 	"time"
@@ -224,8 +225,13 @@ func closePeriodWithin(
 	// アーカイブより先に付ける。アーカイブの存在を「締めが最後まで終わった」印に
 	// するため(年の締めは、アーカイブがあれば締め済みとして読み直さない。closeOne)。
 	// 付与は同じ期間について冪等なので、この後で落ちてやり直しても回数は増えない。
-	grantCrowns(ctx, client, periodType, "battle", periodKey, battleScores)
-	grantCrowns(ctx, client, periodType, "points", periodKey, pointsScores)
+	// 付けられなかった人が居たらアーカイブを書かずに戻る(次の実行で締め直す)。
+	if err := errors.Join(
+		grantCrowns(ctx, client, periodType, "battle", periodKey, battleScores),
+		grantCrowns(ctx, client, periodType, "points", periodKey, pointsScores),
+	); err != nil {
+		return err
+	}
 
 	if _, err := client.Collection("ranking_archive").Doc(archiveDocID(periodType, periodKey)).Set(ctx, doc); err != nil {
 		return err
@@ -266,12 +272,15 @@ func placeIDs(scores []periodScore) map[int][]string {
 	return places
 }
 
-// grantCrowns は1〜3位にそれぞれの称号を1つ加算する。1人失敗しても他を止めない
-// (失敗はログに残す。称号は後追いで直せるため、締め全体は止めない)。
-func grantCrowns(ctx context.Context, client *firestore.Client, periodType, metric, periodKey string, scores []periodScore) {
+// grantCrowns は1〜3位にそれぞれの称号を1つ加算する。1人失敗しても残りの人には
+// 付け、失敗をまとめて返す(呼び出し側はアーカイブを書かずに戻り、次の実行で
+// 締め直す。既に付いた人は冪等なので増えない)。
+func grantCrowns(ctx context.Context, client *firestore.Client, periodType, metric, periodKey string, scores []periodScore) error {
+	var errs []error
 	for place, ids := range placeIDs(scores) {
-		grantCrown(ctx, client, crownIDFor(periodType, metric, place), periodKey, ids)
+		errs = append(errs, grantCrown(ctx, client, crownIDFor(periodType, metric, place), periodKey, ids))
 	}
+	return errors.Join(errs...)
 }
 
 // grantCrown は1つの称号を ids の全員に1回ぶん加算する。
@@ -280,10 +289,11 @@ func grantCrowns(ctx context.Context, client *firestore.Client, periodType, metr
 // 途中で関数が落ちると期間のキーが進まず、次の実行で同じ期間をもう一度締める。
 // そのとき既に付けた人へもう1回足してしまわないよう、最後に付けた期間
 // (latest_period)が今回と同じなら何もしない。
-func grantCrown(ctx context.Context, client *firestore.Client, crownID, periodKey string, ids []string) {
+func grantCrown(ctx context.Context, client *firestore.Client, crownID, periodKey string, ids []string) error {
 	if crownID == "" {
-		return
+		return nil
 	}
+	var errs []error
 	for _, id := range ids {
 		ref := client.Collection("users").Doc(id)
 		err := client.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
@@ -309,6 +319,8 @@ func grantCrown(ctx context.Context, client *firestore.Client, crownID, periodKe
 		})
 		if err != nil {
 			log.Printf("rankingArchive: grant crown %s to %s failed: %v", crownID, id, err)
+			errs = append(errs, err)
 		}
 	}
+	return errors.Join(errs...)
 }

@@ -94,7 +94,8 @@
       </template>
 
       <!-- 年ごとの記録と年間の実績(参拝のあった年があるときだけ) -->
-      <ProfileYearRecords v-if="years.length > 0" :years="years" />
+      <!-- key: 別の人のプロフィールへ移ったら、選んでいた年を持ち越さない -->
+      <ProfileYearRecords v-if="years.length > 0" :key="screenName" :years="years" />
 
       <!-- おみくじ統計(記録があるときだけ) -->
       <template v-if="stats.omikuji.total_count > 0">

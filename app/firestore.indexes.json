@@ -51,16 +51,6 @@
           "queryScope": "COLLECTION_GROUP"
         }
       ]
-    },
-    {
-      "collectionGroup": "cache_data",
-      "fieldPath": "battle",
-      "indexes": []
-    },
-    {
-      "collectionGroup": "cache_data",
-      "fieldPath": "points",
-      "indexes": []
     }
   ]
 }

@@ -111,12 +111,6 @@ export default {
       return out;
     },
   },
-  watch: {
-    // 別の人のプロフィールへ移ったら、選んでいた年を持ち越さない。
-    years() {
-      this.selectedYear = null;
-    },
-  },
   methods: {
     // "2026-07-01" → "7月1日"
     sinceLabel(since) {

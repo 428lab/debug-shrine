@@ -947,7 +947,9 @@ func TestClosePeriod_YearRetryAfterCrashBeforeArchive(t *testing.T) {
 	if err := saveYearRanks(ctx, client, "2013", map[string]yearRankResult{id: {PointsRank: 1, PointsValue: 10}}); err != nil {
 		t.Fatalf("saveYearRanks: %v", err)
 	}
-	grantCrown(ctx, client, "year_points_first", "2013", []string{id})
+	if err := grantCrown(ctx, client, "year_points_first", "2013", []string{id}); err != nil {
+		t.Fatalf("grantCrown: %v", err)
+	}
 
 	c := periodClosing{Type: "year", Key: "2013", Start: start, End: end}
 	if err := closeOne(ctx, client, c, profiles); err != nil {
@@ -989,7 +991,7 @@ func TestAppendPeriodRankings_NewYearClosesMonthAndYear(t *testing.T) {
 	}
 	prefix := "TestNewYearBoth_"
 	id := prefix + "a"
-	if _, err := client.Collection("cache_data").Doc(yearBaseDocID).Set(ctx, yearBaseDoc{
+	if err := saveYearBase(ctx, client, &yearBaseDoc{
 		YearKey: "2026", Through: time.Date(2026, 12, 1, 0, 0, 0, 0, jst),
 		Battle: map[string]int64{}, Points: map[string]int64{id: 40},
 	}); err != nil {
@@ -1079,5 +1081,80 @@ func TestAppendPeriodRankings_FailedYearCloseKeepsKey(t *testing.T) {
 	}
 	if _, err := yearRef.Get(ctx); err == nil {
 		t.Error("失敗した締めでアーカイブを作ってはいけない")
+	}
+}
+
+// 週間・月間も「称号 → アーカイブ」の順。称号だけ付いた状態からやり直しても増えない。
+func TestClosePeriod_WeekRetryAfterCrashBeforeArchive(t *testing.T) {
+	client := emulatorClient(t)
+	ctx := context.Background()
+
+	prefix := "TestWeekCrashRetry_"
+	id := prefix + "a"
+	start := time.Date(2012, 3, 5, 0, 0, 0, 0, jst) // 月曜
+	seedYearLog(t, client, prefix, "sanpai_logs", "a", 10, start.Add(time.Hour))
+	profiles := map[string]rankingProfile{id: {ScreenName: "screen" + id}}
+	archiveRef := client.Collection("ranking_archive").Doc("week_2012-03-05")
+	archiveRef.Delete(ctx)
+	t.Cleanup(func() { archiveRef.Delete(context.Background()) })
+
+	if err := grantCrown(ctx, client, "week_points_first", "2012-03-05", []string{id}); err != nil {
+		t.Fatalf("grantCrown: %v", err)
+	}
+	if err := closePeriod(ctx, client, "week", "2012-03-05", start, start.AddDate(0, 0, 7), profiles); err != nil {
+		t.Fatalf("closePeriod: %v", err)
+	}
+	if _, err := archiveRef.Get(ctx); err != nil {
+		t.Fatalf("アーカイブが作られていない: %v", err)
+	}
+	s, err := client.Collection("users").Doc(id).Get(ctx)
+	if err != nil {
+		t.Fatalf("get user: %v", err)
+	}
+	if v, err := s.DataAt("crowns.week_points_first.count"); err != nil || v.(int64) != 1 {
+		t.Errorf("やり直しで称号が増えた・消えた: %v (%v)", v, err)
+	}
+}
+
+// 称号を付けられなかったら、アーカイブを書かずにエラーで戻る(次の実行で締め直す)。
+func TestClosePeriod_CrownFailureLeavesNoArchive(t *testing.T) {
+	client := emulatorClient(t)
+
+	prefix := "TestCrownFail_"
+	id := prefix + "a"
+	start := time.Date(2012, 6, 4, 0, 0, 0, 0, jst)
+	seedYearLog(t, client, prefix, "sanpai_logs", "a", 10, start.Add(time.Hour))
+	archiveRef := client.Collection("ranking_archive").Doc("week_2012-06-04")
+	archiveRef.Delete(context.Background())
+	t.Cleanup(func() { archiveRef.Delete(context.Background()) })
+
+	// 取り消し済みのコンテキストでは称号を付けられない。
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	scores := []periodScore{{ID: id, Value: 10}}
+	if err := grantCrowns(ctx, client, "week", "points", "2012-06-04", scores); err == nil {
+		t.Fatal("付けられなかったらエラーを返すべき")
+	}
+	if _, err := archiveRef.Get(context.Background()); err == nil {
+		t.Error("アーカイブがあってはいけない")
+	}
+}
+
+// トータルと期間ぶんは別々に書くが、同じドキュメントに揃う。
+func TestRankingUpdate_TotalAndPeriodsAreMerged(t *testing.T) {
+	client := emulatorClient(t)
+	ctx := context.Background()
+
+	if err := runRankingUpdate(ctx, client); err != nil {
+		t.Fatalf("runRankingUpdate: %v", err)
+	}
+	snap, err := client.Collection("cache_data").Doc("ranking_cache").Get(ctx)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	for _, field := range []string{"ranking", "points_ranking", "latest_update", "battle_week_top", "battle_week_ranks", "battle_month_top", "battle_month_ranks"} {
+		if _, err := snap.DataAt(field); err != nil {
+			t.Errorf("ranking_cache に %s が無い: %v", field, err)
+		}
 	}
 }

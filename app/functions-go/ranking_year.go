@@ -12,6 +12,7 @@ package gofunctions
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"strconv"
 	"time"
@@ -60,11 +61,39 @@ func yearBounds(now time.Time) (yearStart time.Time, yearKey string) {
 
 // yearBaseDoc は cache_data/ranking_year_base の形状。
 // Battle / Points は github_id → [年初, Through) の合計。
+//
+// 保存するときは Battle / Points を JSON にまとめて1つのバイト列(totals)にする
+// (yearBaseStored)。github_id をキーにした map のまま置くと、キー1つごとに
+// 単一フィールドインデックスが張られ、人数が増えると1ドキュメントあたりの
+// インデックス件数の上限(4万件)に当たる。この値で検索することは無い。
 type yearBaseDoc struct {
-	YearKey string           `firestore:"year_key"`
-	Through time.Time        `firestore:"through"`
-	Battle  map[string]int64 `firestore:"battle"`
-	Points  map[string]int64 `firestore:"points"`
+	YearKey string
+	Through time.Time
+	Battle  map[string]int64
+	Points  map[string]int64
+}
+
+// yearBaseStored は yearBaseDoc の Firestore 上の形。
+type yearBaseStored struct {
+	YearKey string    `firestore:"year_key"`
+	Through time.Time `firestore:"through"`
+	Totals  []byte    `firestore:"totals"`
+}
+
+type yearBaseTotals struct {
+	Battle map[string]int64 `json:"battle"`
+	Points map[string]int64 `json:"points"`
+}
+
+func saveYearBase(ctx context.Context, client *firestore.Client, base *yearBaseDoc) error {
+	totals, err := json.Marshal(yearBaseTotals{Battle: base.Battle, Points: base.Points})
+	if err != nil {
+		return err
+	}
+	_, err = client.Collection("cache_data").Doc(yearBaseDocID).Set(ctx, yearBaseStored{
+		YearKey: base.YearKey, Through: base.Through, Totals: totals,
+	})
+	return err
 }
 
 // yearBaseCatchUp は基準をどこから足せば今月の頭まで追いつくかを返す(純関数)。
@@ -88,11 +117,17 @@ func loadYearBase(ctx context.Context, client *firestore.Client) (*yearBaseDoc, 
 		}
 		return nil, err
 	}
-	var doc yearBaseDoc
-	if err := snap.DataTo(&doc); err != nil {
+	var stored yearBaseStored
+	if err := snap.DataTo(&stored); err != nil {
 		return nil, err
 	}
-	return &doc, nil
+	var totals yearBaseTotals
+	if len(stored.Totals) > 0 {
+		if err := json.Unmarshal(stored.Totals, &totals); err != nil {
+			return nil, err
+		}
+	}
+	return &yearBaseDoc{YearKey: stored.YearKey, Through: stored.Through, Battle: totals.Battle, Points: totals.Points}, nil
 }
 
 // advanceYearBase は基準を今月の頭まで追いつかせて返す。
@@ -140,7 +175,7 @@ func advanceYearBase(ctx context.Context, client *firestore.Client, yearStart ti
 			from.Format("2006-01-02"), monthStart.Format("2006-01-02"), yearKey)
 	}
 	base.Through = monthStart
-	if _, err := client.Collection("cache_data").Doc(yearBaseDocID).Set(ctx, base); err != nil {
+	if err := saveYearBase(ctx, client, base); err != nil {
 		return nil, err
 	}
 	return base, nil
