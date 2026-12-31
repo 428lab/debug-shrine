@@ -18,6 +18,8 @@ import (
 
 	"cloud.google.com/go/firestore"
 	"github.com/GoogleCloudPlatform/functions-framework-go/functions"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 )
 
 func init() {
@@ -87,8 +89,8 @@ type rankingResponse struct {
 	LatestUpdate  *firestoreTimestampRaw `json:"latest_update,omitempty"`
 	MyRank        *rankingEntry          `json:"my_rank,omitempty"`
 	MyPointRank   *pointsRankingEntry    `json:"my_point_rank,omitempty"`
-	// Periods のキーは "battle_week" / "battle_month" / "points_week" /
-	// "points_month"。フロントは選択中の指標×期間で引く。
+	// Periods のキーは "{battle,points}_{week,month,year}"。フロントは選択中の
+	// 指標×期間で引く。
 	Periods map[string]periodRankingResponse `json:"periods"`
 }
 
@@ -153,12 +155,19 @@ func setRankingCacheHeaders(w http.ResponseWriter, screenName string) {
 }
 
 func buildRankingResponse(ctx context.Context, client *firestore.Client, screenName string) (rankingResponse, error) {
-	return buildRankingResponseFromDoc(ctx, client, "ranking_cache", screenName)
+	return buildRankingResponseFromDoc(ctx, client, "ranking_cache", screenName, time.Now())
 }
 
-// buildRankingResponseFromDoc は buildRankingResponse の本体。ドキュメントIDを
-// 引数にしているのはテストで独立したドキュメントを使えるようにするため。
-func buildRankingResponseFromDoc(ctx context.Context, client *firestore.Client, docID, screenName string) (rankingResponse, error) {
+// buildRankingResponseFromDoc は buildRankingResponse の本体。ドキュメントIDと
+// 現在時刻を引数にしているのはテストで独立したドキュメント・固定の時刻を
+// 使えるようにするため。年間は docID + "_year" のドキュメントから読む。
+func buildRankingResponseFromDoc(ctx context.Context, client *firestore.Client, docID, screenName string, now time.Time) (rankingResponse, error) {
+	// 年間は別ドキュメントなので、本体と並べて読む(待ち時間を足さない)。
+	yearCh := make(chan yearRankingCacheDoc, 1)
+	go func() {
+		yearCh <- loadYearRankingCache(ctx, client, docID+yearCacheDocSuffix)
+	}()
+
 	snap, err := client.Collection("cache_data").Doc(docID).Get(ctx)
 	if err != nil {
 		return rankingResponse{}, err
@@ -203,6 +212,10 @@ func buildRankingResponseFromDoc(ctx context.Context, client *firestore.Client, 
 			"points_month": buildPeriodResponse(doc.PointsMonthTop, doc.PointsMonthRanks, screenName),
 		},
 	}
+	_, yearKey := yearBounds(now)
+	battleYear, pointsYear := currentYearRankings(<-yearCh, yearKey)
+	resp.Periods["battle_year"] = buildPeriodResponse(battleYear.top, battleYear.ranks, screenName)
+	resp.Periods["points_year"] = buildPeriodResponse(pointsYear.top, pointsYear.ranks, screenName)
 	if hasLatestUpdate {
 		resp.LatestUpdate = &firestoreTimestampRaw{Seconds: rawSeconds, Nanoseconds: rawNanos}
 	}
@@ -221,6 +234,44 @@ func buildRankingResponseFromDoc(ctx context.Context, client *firestore.Client, 
 		}
 	}
 	return resp, nil
+}
+
+// loadYearRankingCache は年間ランキングのキャッシュを読む。年間は後付けの機能
+// なので、未作成・読み取り失敗はエラーにせず空として扱う(フロントは空の期間を
+// トータル表示にフォールバックする。週間・月間まで巻き添えにしない)。
+func loadYearRankingCache(ctx context.Context, client *firestore.Client, docID string) yearRankingCacheDoc {
+	var doc yearRankingCacheDoc
+	snap, err := client.Collection("cache_data").Doc(docID).Get(ctx)
+	if err != nil {
+		if grpcstatus.Code(err) != codes.NotFound {
+			log.Printf("ranking: year cache %q read error: %v", docID, err)
+		}
+		return doc
+	}
+	if err := snap.DataTo(&doc); err != nil {
+		log.Printf("ranking: year cache %q decode error: %v", docID, err)
+		return yearRankingCacheDoc{}
+	}
+	return doc
+}
+
+// yearRankingPart は年間ランキング1指標ぶん(上位と全員の順位)。
+type yearRankingPart struct {
+	top   []periodEntry
+	ranks []periodRankEntry
+}
+
+// currentYearRankings は年間のキャッシュから、今の年のぶんだけを取り出す(純関数)。
+// 年が変わった直後は、新しい年の値が書かれるまで前の年の値が残っているので、
+// 印(*_year_key)が今の年と違う指標は空にする。
+func currentYearRankings(doc yearRankingCacheDoc, yearKey string) (battle, points yearRankingPart) {
+	if doc.BattleYearKey == yearKey {
+		battle = yearRankingPart{top: doc.BattleYearTop, ranks: doc.BattleYearRanks}
+	}
+	if doc.PointsYearKey == yearKey {
+		points = yearRankingPart{top: doc.PointsYearTop, ranks: doc.PointsYearRanks}
+	}
+	return battle, points
 }
 
 // buildPeriodResponse は期間ランキングの応答を1つ組む。

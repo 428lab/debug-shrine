@@ -3,6 +3,8 @@
 //	GET rankingArchiveGo?type=week            → 期間の一覧(新しい順)
 //	GET rankingArchiveGo?type=week&period=... → その期間の確定結果(上位10件)
 //
+// type は week / month / year。年間は上位100件まで返す。
+//
 // 締め済みの結果は二度と変わらないので、CDNに長めに置く。
 package gofunctions
 
@@ -49,6 +51,9 @@ type archiveDetailResponse struct {
 	Label      string        `json:"label"`
 	BattleTop  []periodEntry `json:"battle_top"`
 	PointsTop  []periodEntry `json:"points_top"`
+	// BattleSince は、せんとうりょくの集計が期間の途中から始まっているときの
+	// 開始日("2026-07-01")。期間の全体が集計できていれば空。
+	BattleSince string `json:"battle_since,omitempty"`
 }
 
 func rankingArchiveHandler(w http.ResponseWriter, r *http.Request) {
@@ -61,7 +66,7 @@ func rankingArchiveHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	periodType := r.URL.Query().Get("type")
-	if periodType != "week" && periodType != "month" {
+	if periodType != "week" && periodType != "month" && periodType != "year" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"status": "failed parameter"})
 		return
 	}
@@ -143,8 +148,8 @@ func archiveListLimit(r *http.Request) int {
 }
 
 // loadArchiveList は指定種別の期間を新しい順に返す。
-// ドキュメントIDが week_2026-07-20 / month_2026-07 の形で辞書順=時系列順に
-// なるため、period_key の降順で並べれば新しい順になる。
+// ドキュメントIDが week_2026-07-20 / month_2026-07 / year_2026 の形で辞書順=
+// 時系列順になるため、period_key の降順で並べれば新しい順になる。
 func loadArchiveList(ctx context.Context, client *firestore.Client, periodType string, limit int) (archiveListResponse, error) {
 	resp := archiveListResponse{Periods: []archivePeriodSummary{}}
 	iter := client.Collection("ranking_archive").
@@ -195,6 +200,8 @@ func loadArchiveDetail(ctx context.Context, client *firestore.Client, periodType
 		Label:      periodLabel(d.PeriodType, d.StartsAt, d.EndsAt),
 		BattleTop:  d.BattleTop,
 		PointsTop:  d.PointsTop,
+
+		BattleSince: battleSince(d.StartsAt, d.EndsAt),
 	}
 	if resp.BattleTop == nil {
 		resp.BattleTop = []periodEntry{}
@@ -205,10 +212,24 @@ func loadArchiveDetail(ctx context.Context, client *firestore.Client, periodType
 	return resp, nil
 }
 
+// battleSince は、せんとうりょくの獲得ログが期間の途中から始まっている場合に
+// その開始日を返す(純関数)。期間がログの始まり(battleLogsEpoch)をまたいで
+// いなければ空。当てはまるのは2026年の年間だけ(7月以降の集計になる)。
+func battleSince(start, end time.Time) string {
+	if start.Before(battleLogsEpoch) && end.After(battleLogsEpoch) {
+		return battleLogsEpoch.Format("2006-01-02")
+	}
+	return ""
+}
+
 // periodLabel は期間の見出し(純関数)。週は「2026/7/20 〜 7/26」、
-// 月は「2026年7月」。終了時刻は期間の"次の開始"なので1日戻して表示する。
+// 月は「2026年7月」、年は「2026年」。終了時刻は期間の"次の開始"なので1日戻して
+// 表示する。
 func periodLabel(periodType string, start, end time.Time) string {
 	s := start.In(jst)
+	if periodType == "year" {
+		return strconv.Itoa(s.Year()) + "年"
+	}
 	if periodType == "month" {
 		return strconv.Itoa(s.Year()) + "年" + strconv.Itoa(int(s.Month())) + "月"
 	}

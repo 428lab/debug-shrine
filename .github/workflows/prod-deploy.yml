@@ -132,13 +132,13 @@ jobs:
           go vet ./...
         working-directory: ./app/functions-go
 
-      # Firestoreエミュレータの実行にはJDK 21以上が必要(firebase-toolsの要件)。
+      # Firestoreエミュレータの実行にはJDK 25以上が必要(firebase-tools 16 の要件)。
       - name: setup java (for Firestore emulator)
         if: steps.go.outputs.deploy == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: "temurin"
-          java-version: "21"
+          java-version: "25"
 
       # Firestore統合テストはFIRESTORE_EMULATOR_HOST未設定時は自動スキップされる設計。
       # 本番デプロイ前のゲートとしてエミュレータを起動した状態で go test を実行する。

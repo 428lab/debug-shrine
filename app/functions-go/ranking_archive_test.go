@@ -60,7 +60,7 @@ func TestPlaceIDs_NoWinnerWhenEmptyOrZero(t *testing.T) {
 
 func TestCrownDefs(t *testing.T) {
 	seen := map[string]bool{}
-	for _, pt := range []string{"week", "month"} {
+	for _, pt := range []string{"week", "month", "year"} {
 		for _, m := range []string{"battle", "points"} {
 			for place := 1; place <= crownPlaces; place++ {
 				id := crownIDFor(pt, m, place)
@@ -108,10 +108,10 @@ func TestPodiumCrownTallies(t *testing.T) {
 }
 
 func TestDetectClosings(t *testing.T) {
-	state := &periodStateDoc{WeekKey: "2026-07-13", MonthKey: "2026-07"}
+	state := &periodStateDoc{WeekKey: "2026-07-13", MonthKey: "2026-07", YearKey: "2026"}
 
 	// 週だけ変わった(月は同じ)→ 週のみ締める。
-	closings := detectClosings(state, "2026-07-20", "2026-07")
+	closings := detectClosings(state, "2026-07-20", "2026-07", "2026")
 	if len(closings) != 1 {
 		t.Fatalf("締めるのは週だけ: %+v", closings)
 	}
@@ -129,8 +129,8 @@ func TestDetectClosings(t *testing.T) {
 }
 
 func TestDetectClosings_MonthRollover(t *testing.T) {
-	state := &periodStateDoc{WeekKey: "2026-07-27", MonthKey: "2026-07"}
-	closings := detectClosings(state, "2026-07-27", "2026-08")
+	state := &periodStateDoc{WeekKey: "2026-07-27", MonthKey: "2026-07", YearKey: "2026"}
+	closings := detectClosings(state, "2026-07-27", "2026-08", "2026")
 	if len(closings) != 1 || closings[0].Type != "month" {
 		t.Fatalf("締めるのは月だけ: %+v", closings)
 	}
@@ -141,12 +141,12 @@ func TestDetectClosings_MonthRollover(t *testing.T) {
 }
 
 func TestDetectClosings_NoRollover(t *testing.T) {
-	state := &periodStateDoc{WeekKey: "2026-07-20", MonthKey: "2026-07"}
-	if got := detectClosings(state, "2026-07-20", "2026-07"); len(got) != 0 {
+	state := &periodStateDoc{WeekKey: "2026-07-20", MonthKey: "2026-07", YearKey: "2026"}
+	if got := detectClosings(state, "2026-07-20", "2026-07", "2026"); len(got) != 0 {
 		t.Errorf("期間が変わっていなければ締めない: %+v", got)
 	}
 	// 初回(キーが空)も締めない。
-	if got := detectClosings(&periodStateDoc{}, "2026-07-20", "2026-07"); len(got) != 0 {
+	if got := detectClosings(&periodStateDoc{}, "2026-07-20", "2026-07", "2026"); len(got) != 0 {
 		t.Errorf("状態が無いなら締めない: %+v", got)
 	}
 }

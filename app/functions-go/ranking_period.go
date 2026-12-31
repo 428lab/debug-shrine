@@ -55,6 +55,8 @@ type periodRankEntry struct {
 type periodStateDoc struct {
 	WeekKey  string `firestore:"week_key"`
 	MonthKey string `firestore:"month_key"`
+	// YearKey は年間ランキング(ranking_year.go)を入れた後の最初の実行までは空。
+	YearKey string `firestore:"year_key"`
 }
 
 // periodWindow は集計対象の期間1つ(キーと開始時刻)。
@@ -99,9 +101,9 @@ func shouldAggregateSanpaiPoints(now time.Time) bool {
 	return now.In(jst).Hour()%3 == 0
 }
 
-// buildPeriodRanking はスコア列から上位リストと全件の順位リストを作る(純関数)。
-// 値の降順、同点は同順位(次の順位は人数分飛ぶ)。同点の並びはIDで決定論にする。
-func buildPeriodRanking(scores []periodScore) ([]periodEntry, []periodRankEntry) {
+// sortedPeriodScores はスコア列を順位の並び(値の降順、同点はIDの昇順)にした
+// 写しを返す(純関数)。
+func sortedPeriodScores(scores []periodScore) []periodScore {
 	sorted := make([]periodScore, len(scores))
 	copy(sorted, scores)
 	sort.SliceStable(sorted, func(i, j int) bool {
@@ -110,6 +112,13 @@ func buildPeriodRanking(scores []periodScore) ([]periodEntry, []periodRankEntry)
 		}
 		return sorted[i].ID < sorted[j].ID
 	})
+	return sorted
+}
+
+// buildPeriodRanking はスコア列から上位リストと全件の順位リストを作る(純関数)。
+// 値の降順、同点は同順位(次の順位は人数分飛ぶ)。同点の並びはIDで決定論にする。
+func buildPeriodRanking(scores []periodScore) ([]periodEntry, []periodRankEntry) {
+	sorted := sortedPeriodScores(scores)
 
 	top := make([]periodEntry, 0, periodTopLimit)
 	ranks := make([]periodRankEntry, 0, len(sorted))

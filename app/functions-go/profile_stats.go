@@ -70,6 +70,8 @@ type profileStatsResponse struct {
 	Crowns  []profileCrown `json:"crowns"`
 	// Minigame はミニゲームの実績(minigame.go)。称号と同じく全件返し、取ったものに achieved
 	Minigame []profileMinigameAchievement `json:"minigame"`
+	// Years は年ごとの記録と年間の実績(profile_year.go)。新しい年の順
+	Years []profileYear `json:"years"`
 }
 
 type profileMinigameAchievement struct {
@@ -138,7 +140,7 @@ func runProfileStats(ctx context.Context, w http.ResponseWriter, client *firesto
 	stats.CurrentStreak, stats.LongestStreak = computeStreaks(days, now)
 
 	// おみくじ: omikuji_logs(#155以降に記録開始)をレア度別に数える。
-	omStats, err := loadOmikujiStats(ctx, userDoc)
+	omStats, omLogs, err := loadOmikujiStats(ctx, userDoc)
 	if err != nil {
 		return err
 	}
@@ -167,6 +169,7 @@ func runProfileStats(ctx context.Context, w http.ResponseWriter, client *firesto
 			DaikyoCount:   omStats.Tiers["大凶"],
 		}),
 		Minigame: profileMinigame(mgSt),
+		Years:    computeProfileYears(days, omLogs, readYearRanks(userDoc), now),
 	}
 
 	// 公開データ・userでキー分離。参拝直後にストリークが伸びるのが見えるよう
@@ -233,27 +236,32 @@ func prevDateJST(date string) string {
 }
 
 type omikujiLogDoc struct {
-	Tier string `firestore:"tier"`
+	Tier      string    `firestore:"tier"`
+	Timestamp time.Time `firestore:"timestamp"`
 }
 
-func loadOmikujiStats(ctx context.Context, userDoc *firestore.DocumentSnapshot) (omikujiStats, error) {
+// loadOmikujiStats はおみくじログを読み、レア度別の累計と、年ごとの集計に使う
+// ログそのもの(運勢と時刻)を返す。
+func loadOmikujiStats(ctx context.Context, userDoc *firestore.DocumentSnapshot) (omikujiStats, []omikujiLogDoc, error) {
 	stats := omikujiStats{Tiers: map[string]int{}}
 	docs, err := userDoc.Ref.Collection("omikuji_logs").Documents(ctx).GetAll()
 	if err != nil {
-		return stats, err
+		return stats, nil, err
 	}
+	logs := make([]omikujiLogDoc, 0, len(docs))
 	for _, doc := range docs {
 		var d omikujiLogDoc
 		if err := doc.DataTo(&d); err != nil {
-			return stats, err
+			return stats, nil, err
 		}
 		if d.Tier == "" {
 			continue
 		}
 		stats.TotalCount++
 		stats.Tiers[d.Tier]++
+		logs = append(logs, d)
 	}
-	return stats, nil
+	return stats, logs, nil
 }
 
 // readCrowns は users/{id}.crowns(ランキング1〜3位の獲得記録)を、定義順に並べて

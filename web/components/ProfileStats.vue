@@ -93,6 +93,9 @@
         </div>
       </template>
 
+      <!-- 年ごとの記録と年間の実績(参拝のあった年があるときだけ) -->
+      <ProfileYearRecords v-if="years.length > 0" :years="years" />
+
       <!-- おみくじ統計(記録があるときだけ) -->
       <template v-if="stats.omikuji.total_count > 0">
         <div class="stats-sub mt-3 mb-1">
@@ -114,9 +117,12 @@
 </template>
 
 <script>
-// ポートフォリオ用の参拝統計(累計・ストリーク・称号・おみくじ統計)。
+// ポートフォリオ用の参拝統計(累計・ストリーク・称号・年間の記録・おみくじ統計)。
 // データ源は profileStatsGo(sanpai_logs / omikuji_logs の集計)。
+import ProfileYearRecords from "@/components/ProfileYearRecords";
+
 export default {
+  components: { ProfileYearRecords },
   props: {
     screenName: { type: String, required: true },
   },
@@ -145,6 +151,9 @@ export default {
     },
     crowns() {
       return (this.stats && this.stats.crowns) || [];
+    },
+    years() {
+      return (this.stats && this.stats.years) || [];
     },
   },
   async mounted() {
