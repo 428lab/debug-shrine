@@ -1,6 +1,7 @@
 package gofunctions
 
 import (
+	"cloud.google.com/go/firestore"
 	"context"
 	"encoding/json"
 	"net/http/httptest"
@@ -85,8 +86,53 @@ func TestProfileStats_Basic(t *testing.T) {
 	if achieved["sanpai10"] || achieved["daikyo3"] {
 		t.Errorf("unexpected badges achieved: %+v", achieved)
 	}
+	// 年ごとの記録(年間順位はまだ無い)。
+	if len(resp.Years) != 1 {
+		t.Fatalf("years = %+v, want 2026年の1件", resp.Years)
+	}
+	y := resp.Years[0]
+	if y.Year != 2026 || y.Closed || y.SanpaiCount != 4 || y.SanpaiDays != 4 || y.Points != 20 ||
+		y.LongestStreak != 3 || y.Months != 1 || y.OmikujiCount != 1 {
+		t.Errorf("2026年の記録が違う: %+v", y)
+	}
+	if y.BattleRank != 0 || y.PointsRank != 0 {
+		t.Errorf("締めていない年に順位は無い: %+v", y)
+	}
+	if len(y.Achievements) != len(yearBadgeDefs) {
+		t.Errorf("年間の実績は全件返す: %d", len(y.Achievements))
+	}
+
 	if got := rec.Header().Get("Cache-Control"); got != "public, max-age=60, s-maxage=300, stale-while-revalidate=600" {
 		t.Errorf("Cache-Control = %q", got)
+	}
+
+	// 年間ランキングの締めで順位が残ると、その年の記録に載り、10位以内なら実績になる。
+	if _, err := userRef.Set(ctx, map[string]interface{}{
+		"year_ranks": map[string]interface{}{"2026": map[string]interface{}{
+			"battle_rank": int64(0), "battle_value": int64(0), "points_rank": int64(7), "points_value": int64(20),
+		}},
+	}, firestore.MergeAll); err != nil {
+		t.Fatalf("seed year_ranks: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	if err := runProfileStats(ctx, rec, client, "stats-tester", time.Date(2027, 1, 1, 9, 0, 0, 0, jstLocation)); err != nil {
+		t.Fatalf("runProfileStats (翌年): %v", err)
+	}
+	var next profileStatsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &next); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(next.Years) != 1 || !next.Years[0].Closed || next.Years[0].PointsRank != 7 || next.Years[0].PointsValue != 20 {
+		t.Fatalf("締めた年の順位が載っていない: %+v", next.Years)
+	}
+	top10 := false
+	for _, a := range next.Years[0].Achievements {
+		if a.ID == "y_top10" {
+			top10 = a.Achieved
+		}
+	}
+	if !top10 {
+		t.Error("年間7位なら年間十傑が付くべき")
 	}
 
 	// 未登録ユーザーは404

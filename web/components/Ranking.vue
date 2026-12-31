@@ -126,7 +126,7 @@ export default {
     pagenation: { type: Boolean, default: false },
     max: { type: Number, default: 100 },
     // トップページのように幅が狭い場所ではタブを出さず、既定の組み合わせだけ
-    // 見せる(6タブが並んで窮屈になるのを避ける)。
+    // 見せる(タブが並んで窮屈になるのを避ける)。
     showTabs: { type: Boolean, default: true },
     defaultMetric: { type: String, default: "battle" },
     defaultPeriod: { type: String, default: "week" },
@@ -135,12 +135,13 @@ export default {
     return {
       // battle = せんとうりょく / points = ぽいんと
       metric: this.defaultMetric,
-      // total / week / month
+      // total / week / month / year
       period: this.defaultPeriod,
       periodOptions: [
         { key: "total", label: "トータル" },
         { key: "week", label: "週間" },
         { key: "month", label: "月間" },
+        { key: "year", label: "年間" },
       ],
       state: "loading", // loading | loaded | error
       ranking: [],
@@ -149,6 +150,7 @@ export default {
       myPointRanking: null,
       // periods["battle_week"] = { ranking: [...], my_rank: {...} }
       periods: {},
+      battleYearSince: "",
       latestUpdate: null,
     };
   },
@@ -179,8 +181,8 @@ export default {
       const p = this.periods[this.metric + "_" + this.period];
       return (p && p.ranking) || [];
     },
-    // 週間・月間を選んでいるのに記録がまだ無い状態。この間はトータルを見せる
-    // (せんとうりょくの期間ランキングは基準値が溜まるまで空になるため)。
+    // 週間・月間・年間を選んでいるのに記録がまだ無い状態。この間はトータルを
+    // 見せる(期間が変わった直後は、最初の集計が終わるまで空になるため)。
     fellBack() {
       return this.period !== "total" && this.selectedPeriodRanking.length === 0;
     },
@@ -207,6 +209,12 @@ export default {
     // ように注記する。
     headerNote() {
       if (this.fellBack || this.period === "total") return "";
+      // せんとうりょくの記録が年の途中から始まっている年(2026年)は、
+      // いつからの集計かを添える。
+      if (this.isBattleMetric && this.period === "year" && this.battleYearSince) {
+        const [y, m, d] = this.battleYearSince.split("-").map(Number);
+        return `${y}年${m}月${d}日以降に伸びたせんとうりょく(それ以前は記録がありません)`;
+      }
       return this.isBattleMetric
         ? this.periodLabel + "で伸びたせんとうりょく"
         : this.periodLabel + "に獲得したぽいんと";
@@ -221,7 +229,7 @@ export default {
     // 取得先は rankingBaseUrl(Hosting CDN オリジン)を優先し、ランキング
     // レスポンスをエッジでキャッシュさせて関数・Firestoreへの到達を減らす。
     // 未設定なら従来どおり apiUrl 経由(関数直叩き)にフォールバックする。
-    // トータル・週間・月間の全ランキングを1レスポンスで受け取る(タブ切替は
+    // トータル・週間・月間・年間の全ランキングを1レスポンスで受け取る(タブ切替は
     // 取得済みデータの表示切替のみで、再フェッチしない)。
     async fetchRanking() {
       this.state = "loading";
@@ -239,6 +247,7 @@ export default {
         this.myRanking = response.data.my_rank;
         this.myPointRanking = response.data.my_point_rank;
         this.periods = response.data.periods || {};
+        this.battleYearSince = response.data.battle_year_since || "";
         this.latestUpdate = response.data.latest_update;
         this.state = "loaded";
       } catch (e) {
@@ -283,7 +292,7 @@ export default {
   font-size: 0.9rem;
 }
 
-/* 指標(せんとうりょく/ぽいんと)と期間(トータル/週間/月間)の切替。
+/* 指標(せんとうりょく/ぽいんと)と期間(トータル/週間/月間/年間)の切替。
    セグメント型。card-shrineと同じ角丸0.5rem・ボーダー・背景色で、
    周囲のカードUIと揃える */
 .ranking-seg {
@@ -299,7 +308,14 @@ export default {
   color: var(--color-text-muted, #9a9a9a);
   padding: 8px 18px;
   font-size: 0.9rem;
+  white-space: nowrap;
   transition: background-color 0.15s, color 0.15s;
+}
+/* 期間が4つ並ぶと狭い画面で収まらないので、余白を詰める */
+@media (max-width: 400px) {
+  .seg-btn {
+    padding: 8px 12px;
+  }
 }
 .seg-btn + .seg-btn {
   border-left: 1px solid var(--color-surface-border);
