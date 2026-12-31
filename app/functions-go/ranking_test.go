@@ -54,7 +54,7 @@ func TestRanking_TopListAndMyRank(t *testing.T) {
 		t.Fatalf("failed to seed ranking cache: %v", err)
 	}
 
-	out, err := buildRankingResponseFromDoc(ctx, client, docID, "user50")
+	out, err := buildRankingResponseFromDoc(ctx, client, docID, "user50", time.Now())
 	if err != nil {
 		t.Fatalf("buildRankingResponseFromDoc: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestRanking_NoScreenNameOmitsMyRank(t *testing.T) {
 		t.Fatalf("failed to seed ranking cache: %v", err)
 	}
 
-	out, err := buildRankingResponseFromDoc(ctx, client, docID, "")
+	out, err := buildRankingResponseFromDoc(ctx, client, docID, "", time.Now())
 	if err != nil {
 		t.Fatalf("buildRankingResponseFromDoc: %v", err)
 	}
@@ -106,7 +106,7 @@ func TestRanking_MissingRankingFieldIsError(t *testing.T) {
 		t.Fatalf("failed to seed ranking cache: %v", err)
 	}
 
-	if _, err := buildRankingResponseFromDoc(ctx, client, docID, ""); err == nil {
+	if _, err := buildRankingResponseFromDoc(ctx, client, docID, "", time.Now()); err == nil {
 		t.Fatal("expected an error when ranking field is missing, got nil")
 	}
 }
@@ -126,7 +126,7 @@ func TestRanking_ResponseJSONFieldNames(t *testing.T) {
 		t.Fatalf("failed to seed ranking cache: %v", err)
 	}
 
-	out, err := buildRankingResponseFromDoc(ctx, client, docID, "a")
+	out, err := buildRankingResponseFromDoc(ctx, client, docID, "a", time.Now())
 	if err != nil {
 		t.Fatalf("buildRankingResponseFromDoc: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestRanking_PointsRankingTopAndMyPointRank(t *testing.T) {
 		t.Fatalf("failed to seed ranking cache: %v", err)
 	}
 
-	out, err := buildRankingResponseFromDoc(ctx, client, docID, "puser110")
+	out, err := buildRankingResponseFromDoc(ctx, client, docID, "puser110", time.Now())
 	if err != nil {
 		t.Fatalf("buildRankingResponseFromDoc: %v", err)
 	}
@@ -251,7 +251,7 @@ func TestRanking_MissingPointsRankingIsEmptyNotError(t *testing.T) {
 		t.Fatalf("failed to seed ranking cache: %v", err)
 	}
 
-	out, err := buildRankingResponseFromDoc(ctx, client, docID, "a")
+	out, err := buildRankingResponseFromDoc(ctx, client, docID, "a", time.Now())
 	if err != nil {
 		t.Fatalf("buildRankingResponseFromDoc should not error on missing points_ranking: %v", err)
 	}
@@ -289,7 +289,7 @@ func TestRanking_ScreenNameNotFound(t *testing.T) {
 		t.Fatalf("failed to seed ranking cache: %v", err)
 	}
 
-	out, err := buildRankingResponseFromDoc(ctx, client, docID, "not-in-ranking")
+	out, err := buildRankingResponseFromDoc(ctx, client, docID, "not-in-ranking", time.Now())
 	if err != nil {
 		t.Fatalf("buildRankingResponseFromDoc: %v", err)
 	}
@@ -328,7 +328,7 @@ func TestRanking_PeriodsInResponse(t *testing.T) {
 		t.Fatalf("failed to seed ranking cache: %v", err)
 	}
 
-	out, err := buildRankingResponseFromDoc(ctx, client, docID, "outsider")
+	out, err := buildRankingResponseFromDoc(ctx, client, docID, "outsider", time.Now())
 	if err != nil {
 		t.Fatalf("buildRankingResponseFromDoc: %v", err)
 	}
@@ -371,8 +371,16 @@ func TestRanking_PeriodsInResponse(t *testing.T) {
 		t.Fatalf("json.Unmarshal: %v", err)
 	}
 	periods, ok := asMap["periods"].(map[string]interface{})
-	if !ok || len(periods) != 4 {
-		t.Fatalf("periods は4キーのオブジェクトであるべき: %v", asMap["periods"])
+	if !ok || len(periods) != 6 {
+		t.Fatalf("periods は6キー(指標2 × 週間・月間・年間)のオブジェクトであるべき: %v", asMap["periods"])
+	}
+	// 年間のドキュメントが無くても、年間は空配列で返る(エラーにしない)。
+	by, ok := periods["battle_year"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("battle_year がオブジェクトでない: %v", periods["battle_year"])
+	}
+	if arr, ok := by["ranking"].([]interface{}); !ok || len(arr) != 0 {
+		t.Errorf("年間が未作成なら ranking は [] であるべき: %v", by["ranking"])
 	}
 	bm, ok := periods["battle_month"].(map[string]interface{})
 	if !ok {
@@ -403,7 +411,7 @@ func TestRankingUpdate_WritesPeriodRankings(t *testing.T) {
 	if err := stateSnap.DataTo(&state); err != nil {
 		t.Fatalf("DataTo: %v", err)
 	}
-	if state.WeekKey == "" || state.MonthKey == "" {
+	if state.WeekKey == "" || state.MonthKey == "" || state.YearKey == "" {
 		t.Errorf("期間状態にキーが入るべき: %+v", state)
 	}
 

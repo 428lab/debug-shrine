@@ -97,28 +97,41 @@ func runRankingUpdate(ctx context.Context, client *firestore.Client) error {
 		}
 	}
 
-	data := map[string]interface{}{
+	// トータルを先に書く。この後の期間の処理(締めは月初・年初に時間が掛かる)が
+	// 関数の制限時間に掛かっても、トータルの更新までは巻き添えにしない。
+	cacheRef := client.Collection("cache_data").Doc("ranking_cache")
+	if _, err := cacheRef.Set(ctx, map[string]interface{}{
 		"ranking":        ranking,
 		"points_ranking": pointsRanking,
 		"latest_update":  firestore.ServerTimestamp,
+	}, firestore.MergeAll); err != nil {
+		return err
 	}
 
-	// 期間ランキング(週間・月間)。失敗してもトータルの更新は止めない
+	// 期間ランキング(週間・月間・年間)。失敗してもエラーにしない
 	// (期間分は前回値がMergeAllで残るため、次の実行で追いつく)。
-	if err := appendPeriodRankings(ctx, client, data, battleUsers, pointUsers, time.Now()); err != nil {
+	periodData := map[string]interface{}{}
+	if err := appendPeriodRankings(ctx, client, periodData, battleUsers, pointUsers, rankingNow()); err != nil {
 		log.Printf("rankingUpdate: period rankings skipped: %v", err)
 	}
-
-	_, err = client.Collection("cache_data").Doc("ranking_cache").Set(ctx, data, firestore.MergeAll)
+	if len(periodData) == 0 {
+		return nil
+	}
+	_, err = cacheRef.Set(ctx, periodData, firestore.MergeAll)
 	return err
 }
 
-// appendPeriodRankings は週間・月間のランキングを data に足す。
+// rankingNow は期間の判定に使う現在時刻。テストで差し替える。
+var rankingNow = time.Now
+
+// appendPeriodRankings は週間・月間のランキングを data に足し、年間のランキングを
+// 別ドキュメント(cache_data/ranking_cache_year)に書く。
 //
 // どちらの指標も獲得ログの合計。せんとうりょくは参拝直後の反映を優先して毎回、
 // ぽいんとは3時間ごとに間引く(間引いた回は MergeAll によって前回の値が残る)。
 func appendPeriodRankings(ctx context.Context, client *firestore.Client, data map[string]interface{}, battleUsers, pointUsers []rankingUpdateUserDoc, now time.Time) error {
 	weekStart, monthStart, weekKey, monthKey := periodBounds(now)
+	yearStart, yearKey := yearBounds(now)
 
 	state, err := loadPeriodState(ctx, client)
 	if err != nil {
@@ -138,10 +151,17 @@ func appendPeriodRankings(ctx context.Context, client *firestore.Client, data ma
 	// 締めに失敗した期間はキーを進めない。進めてしまうと次の実行では期間の
 	// 変化が検出されず、その期間は二度と締められなくなる。据え置けば次の実行で
 	// 自動的に再試行される(値はログの範囲集計なので、いつ締めても同じ結果)。
-	closings := detectClosings(state, weekKey, monthKey)
-	failed := make(map[string]bool, len(closings))
+	closings := detectClosings(state, weekKey, monthKey, yearKey)
+	failed := make(map[string]bool, len(closings)+1)
+	// 年間ランキングを入れた後の最初の実行だけ、前の年が締められていなければ締める。
+	if first, err := firstRunYearClosing(ctx, client, state, yearStart); err != nil {
+		log.Printf("rankingUpdate: 前年の締めの確認に失敗(次の実行で再試行): %v", err)
+		failed["year"] = true
+	} else if first != nil {
+		closings = append(closings, *first)
+	}
 	for _, c := range closings {
-		if err := closePeriod(ctx, client, c.Type, c.Key, c.Start, c.End, profiles); err != nil {
+		if err := closeOne(ctx, client, c, profiles); err != nil {
 			log.Printf("rankingUpdate: close %s %s failed (次の実行で再試行): %v", c.Type, c.Key, err)
 			failed[c.Type] = true
 		}
@@ -153,11 +173,33 @@ func appendPeriodRankings(ctx context.Context, client *firestore.Client, data ma
 	if !failed["month"] {
 		next.MonthKey = monthKey
 	}
+	if !failed["year"] {
+		next.YearKey = yearKey
+	}
 	if next != *state {
 		if err := savePeriodState(ctx, client, &next); err != nil {
 			return err
 		}
 	}
+
+	// 年間の基準(締め済みの月までの合計)。失敗しても週間・月間は止めない。
+	// 基準が追いついていない状態で今月ぶんを足すと閉じた月が抜けた値になるので、
+	// 失敗した回は年間を書かずに前回の値を残す。
+	yearBase, err := advanceYearBase(ctx, client, yearStart, yearKey, monthStart)
+	if err != nil {
+		log.Printf("rankingUpdate: 年間の基準を進められなかった(年間は前回の値のまま): %v", err)
+		yearBase = nil
+	}
+	yearData := map[string]interface{}{}
+	// 週間・月間の集計が途中で失敗しても、そこまでに出来た年間のぶんは書く。
+	defer func() {
+		if len(yearData) == 0 {
+			return
+		}
+		if _, err := client.Collection("cache_data").Doc("ranking_cache"+yearCacheDocSuffix).Set(ctx, yearData, firestore.MergeAll); err != nil {
+			log.Printf("rankingUpdate: 年間ランキングを書けなかった: %v", err)
+		}
+	}()
 
 	weekBattle, monthBattle, err := aggregateBattlePoints(ctx, client, weekStart, monthStart)
 	if err != nil {
@@ -165,6 +207,9 @@ func appendPeriodRankings(ctx context.Context, client *firestore.Client, data ma
 	}
 	putPeriodRanking(data, "battle_week", pointScores(weekBattle, profiles))
 	putPeriodRanking(data, "battle_month", pointScores(monthBattle, profiles))
+	if yearBase != nil {
+		putYearRanking(yearData, "battle", yearKey, pointScores(yearTotals(yearBase.Battle, monthBattle), profiles))
+	}
 
 	if !shouldAggregateSanpaiPoints(now) {
 		return nil
@@ -176,7 +221,32 @@ func appendPeriodRankings(ctx context.Context, client *firestore.Client, data ma
 	}
 	putPeriodRanking(data, "points_week", pointScores(weekPoints, profiles))
 	putPeriodRanking(data, "points_month", pointScores(monthPoints, profiles))
+	if yearBase != nil {
+		putYearRanking(yearData, "points", yearKey, pointScores(yearTotals(yearBase.Points, monthPoints), profiles))
+	}
 	return nil
+}
+
+// closeOne は期間を1つ締める。
+//
+// 年は1年ぶんのログを読むので、読み取りに使う時間を区切る(yearCloseTimeout)。
+// 区切りに掛かった年はキーが進まず次の実行でやり直すが、毎回読み切れない規模に
+// なった場合は rankingCloseRetryGo(時間が長い)を手でキックして締める。そのとき
+// こちらが同じ年を読み直し続けないよう、既にアーカイブがある年は締め済みとして
+// 扱う(年のキーが進み、やり直しが止まる)。
+func closeOne(ctx context.Context, client *firestore.Client, c periodClosing, profiles map[string]rankingProfile) error {
+	if c.Type != "year" {
+		return closePeriod(ctx, client, c.Type, c.Key, c.Start, c.End, profiles)
+	}
+	exists, err := archiveExists(ctx, client, c.Type, c.Key)
+	if err != nil {
+		return err
+	}
+	if exists {
+		log.Printf("rankingUpdate: year %s は既に締め済み。何もしない", c.Key)
+		return nil
+	}
+	return closePeriodWithin(ctx, client, yearCloseTimeout, c.Type, c.Key, c.Start, c.End, profiles)
 }
 
 // fetchRankingUsers は users コレクションを指定フィールドの降順で全件取得する。

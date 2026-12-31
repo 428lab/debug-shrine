@@ -5,7 +5,7 @@
 // 側は失敗した期間のキーを据え置いて再試行するようにした)。
 //
 // 既に状態が進んでしまった期間を後から締め直すための手動実行。ログ方式では
-// 期間の値は範囲集計なので、いつ締めても結果は同じ。
+// 期間の値は範囲集計なので、いつ締めても結果は同じ。対象は直前の週と前の年。
 //
 // 冪等。既にアーカイブがある期間は触らない(称号の二重付与も起きない)。
 // 定時実行は無く、Pub/Sub トピック ranking-close-retry-go へ手で publish する
@@ -14,6 +14,7 @@ package gofunctions
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
 
@@ -39,11 +40,26 @@ func rankingCloseRetryHandler(ctx context.Context, _ cloudevents.Event) error {
 	return runRankingCloseRetry(ctx, client, time.Now())
 }
 
-// runRankingCloseRetry は「直前の週」を、まだアーカイブが無ければ締める。
+// runRankingCloseRetry は「直前の週」と「前の年」を、まだアーカイブが無ければ締める。
+//
+// 年は rankingUpdateGo の中では時間を区切って締めている(yearCloseTimeout)。
+// 1年ぶんのログがそこで読み切れない規模になったときに、時間の長いこちらで締める。
+// 年間ランキングが扱う最初の年(yearRankingFirstYear)より前は締めない。
 func runRankingCloseRetry(ctx context.Context, client *firestore.Client, now time.Time) error {
 	weekStart, _, _, _ := periodBounds(now)
 	prevStart := weekStart.AddDate(0, 0, -7)
-	return closePeriodIfMissing(ctx, client, "week", prevStart, weekStart)
+	// 片方が失敗してももう片方は試す(年を締めたくてキックしたのに、関係のない
+	// 週の失敗で年まで届かない、を避ける)。
+	weekErr := closePeriodIfMissing(ctx, client, "week", prevStart, weekStart)
+	if weekErr != nil {
+		log.Printf("rankingCloseRetry: week の締めに失敗: %v", weekErr)
+	}
+	var yearErr error
+	yearStart, _ := yearBounds(now)
+	if prevYearStart := yearStart.AddDate(-1, 0, 0); prevYearStart.Year() >= yearRankingFirstYear {
+		yearErr = closePeriodIfMissing(ctx, client, "year", prevYearStart, yearStart)
+	}
+	return errors.Join(weekErr, yearErr)
 }
 
 // closePeriodIfMissing は指定した期間を、まだアーカイブが無ければ締める。
@@ -71,10 +87,13 @@ func closePeriodIfMissing(ctx context.Context, client *firestore.Client, periodT
 	return nil
 }
 
-// periodKeyLayout は期間キーの書式(純関数)。週は日付、月は年月。
+// periodKeyLayout は期間キーの書式(純関数)。週は日付、月は年月、年は年。
 func periodKeyLayout(periodType string) string {
-	if periodType == "month" {
+	switch periodType {
+	case "month":
 		return "2006-01"
+	case "year":
+		return "2006"
 	}
 	return "2006-01-02"
 }

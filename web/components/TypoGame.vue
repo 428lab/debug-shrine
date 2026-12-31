@@ -36,7 +36,7 @@
         <i class="fas fa-download fa-fw"></i> 画像を保存
       </button>
     </div>
-    <MinigameRankLine v-if="phase === 'ready' || phase === 'over'" :state="mgSend" :ranks="mgRanks" :to="rankTo" />
+    <MinigameRankLine v-if="phase === 'ready' || phase === 'over'" :state="mgSend" :ranks="mgRanks" :to="rankTo" :share-text="shareText" />
     <MinigameToasts :toasts="mgToasts" />
     <p class="tg-help">
       落ちてくる言葉の<b>間違っている文字</b>をタップ。正しい文字を押すとお手つき。<br />
@@ -109,6 +109,12 @@ export default {
     };
   },
   computed: {
+    // Nostr に投稿する文面(結果が出ている時だけ)
+    shareText() {
+      const r = this.result;
+      if (!r) return "";
+      return `誤字祓いで ${r.score.toLocaleString()} 点!(${r.fixed} 語を直した・最大 ${r.maxCombo} コンボ)称号「${r.title}」\n#でばっぐ神社\n${(this.siteUrl || "").replace(/\/$/, "")}/games/typo`;
+    },
     rankTo() {
       return rankingLink("typo");
     },

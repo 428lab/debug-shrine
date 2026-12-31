@@ -7,7 +7,7 @@
     <div class="list-group list-group-flush">
       <nuxt-link
         class="list-group-item list-group-item-action d-flex align-items-center"
-        v-for="item in entries"
+        v-for="item in shownEntries"
         :key="item.screen_name"
         :to="`/u/` + item.screen_name"
       >
@@ -22,6 +22,19 @@
       <div v-if="entries.length === 0" class="list-group-item ranking-empty">
         この期間は記録がありませんでした。
       </div>
+      <button
+        v-if="entries.length > collapsedCount"
+        type="button"
+        class="list-group-item list-group-item-action ranking-more"
+        @click="expanded = !expanded"
+      >
+        <template v-if="expanded">
+          <i class="fas fa-fw fa-chevron-up"></i> 上位{{ collapsedCount }}位までに戻す
+        </template>
+        <template v-else>
+          <i class="fas fa-fw fa-chevron-down"></i> {{ lastRank }}位まで表示
+        </template>
+      </button>
     </div>
   </div>
 </template>
@@ -35,6 +48,27 @@ export default {
     note: { type: String, default: "" },
     unit: { type: String, required: true },
     entries: { type: Array, default: () => [] },
+    // これより多いとき(年間は上位100件)は畳んで出し、押すと全部見せる。
+    collapsedCount: { type: Number, default: 10 },
+  },
+  data() {
+    return { expanded: false };
+  },
+  computed: {
+    // 同点があると件数と最後の順位は一致しないので、順位のほうを見せる。
+    lastRank() {
+      const last = this.entries[this.entries.length - 1];
+      return last ? last.rank : 0;
+    },
+    shownEntries() {
+      return this.expanded ? this.entries : this.entries.slice(0, this.collapsedCount);
+    },
+  },
+  watch: {
+    // 別の期間に切り替えたら畳み直す。
+    entries() {
+      this.expanded = false;
+    },
   },
 };
 </script>
@@ -64,5 +98,10 @@ export default {
 .ranking-empty {
   color: var(--color-text-muted, #9a9a9a);
   font-size: 0.9rem;
+}
+.ranking-more {
+  color: var(--color-text-muted, #9a9a9a);
+  font-size: 0.9rem;
+  text-align: center;
 }
 </style>
