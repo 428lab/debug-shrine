@@ -2,7 +2,7 @@
   <main class="container p-3">
     <h1 class="fs-1 mb-0">過去のランキング</h1>
     <p class="history-lead mt-2 mb-3">
-      締め切った週・月の最終結果です。順位はもう変わりません。
+      締め切った週・月・年の最終結果です。順位はもう変わりません。
     </p>
 
     <div class="ranking-seg mb-3" role="tablist">
@@ -74,7 +74,7 @@
           <div class="col-12 col-lg-6 mb-3">
             <ArchiveBoard
               title="せんとうりょく"
-              note="期間中に伸びたせんとうりょく"
+              :note="battleNote"
               unit="bp"
               :entries="detail.battle_top"
             />
@@ -109,6 +109,7 @@ export default {
       periodTypes: [
         { key: "week", label: "週間" },
         { key: "month", label: "月間" },
+        { key: "year", label: "年間" },
       ],
       periodType: "week",
       listState: "loading", // loading | loaded | error
@@ -124,6 +125,14 @@ export default {
     periodTypeLabel() {
       const t = this.periodTypes.find((x) => x.key === this.periodType);
       return t ? t.label : "";
+    },
+    // せんとうりょくの記録が期間の途中から始まっている場合(2026年の年間)は、
+    // いつからの集計かを添える。
+    battleNote() {
+      const since = this.detail && this.detail.battle_since;
+      if (!since) return "期間中に伸びたせんとうりょく";
+      const [y, m, d] = since.split("-").map(Number);
+      return `${y}年${m}月${d}日以降に伸びたせんとうりょく(それ以前は記録がありません)`;
     },
     baseURL() {
       return this.$config.rankingBaseUrl || this.$config.apiUrl;
